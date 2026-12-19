@@ -34,13 +34,15 @@ are made in the Dev Dashboard.
 
 1. In Shopify admin go to **Settings › Apps › Develop apps**, then open the **Dev Dashboard**. Create an app
    called `Celestial Vault Sales`.
-2. Give it the scopes `read_orders` and `read_products`. Release a version, then install it
+2. Give it the scopes `read_orders`, `read_all_orders` and `read_products`. Release a version, then install it
    on your store.
-3. In the dashboard, go to **Connections › Shopify**. Enter your `…myshopify.com` address and the app's
+3. In the app's **Settings › Protected customer data access › Manage**, select Level 1 **Customer data**
+   only (no names, emails, phones or addresses). Shopify blocks order access without it.
+4. In the dashboard, go to **Connections › Shopify**. Enter your `…myshopify.com` address and the app's
    **Client ID** and **Client secret**, then press **Save & connect**.
 
 The app swaps the ID and secret for short-lived access tokens itself (Shopify's client-credentials grant).
-The first sync loads the last 60 days of orders: Shopify doesn't offer `read_all_orders` to Dev Dashboard apps. Orders stay on your PC once loaded, so history builds up from there.
+The first sync loads your whole order history.
 
 ## Connect eBay
 

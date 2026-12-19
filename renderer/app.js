@@ -325,7 +325,8 @@ function buildConnections() {
     h('header', h('div', h('b', 'Shopify'), h('small', 'celestialvault.co.uk · read-only')), st),
     h('ol.steps',
       h('li', 'Open ', link('https://dev.shopify.com/dashboard', 'Shopify Dev Dashboard'), ' (Shopify admin › Settings › Apps › Develop apps links there) and create an app called ', h('code', 'Celestial Vault Sales'), '.'),
-      h('li', 'In its configuration give it the scopes ', h('code', 'read_orders'), ' and ', h('code', 'read_products'), ', release a version, then install it on your store.'),
+      h('li', 'Give it the scopes ', h('code', 'read_orders'), ' ', h('code', 'read_all_orders'), ' ', h('code', 'read_products'), ', release a version, then install it on your store.'),
+      h('li', 'In the app\'s ', h('b', 'Settings › Protected customer data access'), ' select Level 1 ', h('b', 'Customer data'), ' only. Without it Shopify blocks orders.'),
       h('li', 'Copy the app\'s ', h('b', 'Client ID'), ' and ', h('b', 'Client secret'), ' from its settings into the boxes below.')),
     h('div.form', h('label', 'Store address'), shop, h('label', 'Client ID'), cid, h('label', 'Client secret'), sec),
     h('div.actions', save, syncP, disc), res);

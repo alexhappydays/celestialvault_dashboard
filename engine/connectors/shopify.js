@@ -4,7 +4,7 @@
 // Sign-in (since 1 Jan 2026 new custom apps are made in Shopify's Dev Dashboard): the app's Client ID and
 // Client Secret are exchanged for an access token with the client-credentials grant
 // (POST https://{shop}.myshopify.com/admin/oauth/access_token). Tokens expire; a new one is fetched when
-// needed. Scopes needed: read_orders, read_products. Without read_all_orders (not offered to Dev Dashboard apps) Shopify returns the last 60 days of orders; older ones stay in the local store once seen.
+// needed. Scopes needed: read_orders, read_all_orders (full history; without it Shopify returns 60 days), read_products, plus Level 1 protected customer data access (no customer fields).
 const { pence } = require('../model');
 
 const API_VERSION = '2026-10';
@@ -106,7 +106,8 @@ class Shopify {
       if (errs && errs.some((e) => e.extensions && e.extensions.code === 'THROTTLED') && attempt < 5) { await new Promise((res) => setTimeout(res, 2000)); continue; }
       if (errs && errs.length) {
         const m = errs.map((e) => e.message).join('; ');
-        throw new Error(/access denied|read_all_orders|scope/i.test(m) ? `Shopify refused: ${m}. Give the app the read_orders and read_products scopes, release a version and reinstall it.` : `Shopify: ${m.slice(0, 300)}`);
+        if (/not approved to access|protected customer data/i.test(m)) throw new Error('Shopify needs the app approved for customer data first: Dev Dashboard › Celestial Vault Sales › Settings › Protected customer data access › Manage › select Level 1 "Customer data" (no names, emails or addresses needed). Then quit the app from the tray, start it again and press Save & connect.');
+        throw new Error(/access denied|read_all_orders|scope/i.test(m) ? `Shopify refused: ${m}. Give the app the read_orders, read_all_orders and read_products scopes, release a version and reinstall it.` : `Shopify: ${m.slice(0, 300)}`);
       }
       return r.data;
     }
