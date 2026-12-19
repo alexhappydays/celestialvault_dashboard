@@ -327,8 +327,40 @@ function buildConnections() {
     h('div.form', h('label', 'Store address'), shop, h('label', 'Client ID'), cid, h('label', 'Client secret'), sec),
     h('div.actions', save, syncP, disc), res);
   const soonCard = (p, needs) => h('div.card.conn.soon', h('header', h('div', h('b', P()[p].label), h('small', 'next update')), h('span.st.pill', 'coming next')), h('ol.steps', ...needs.map((n) => h('li', n))));
-  const el = h('div.grid.conns', shopCard,
-    soonCard('ebay', ['Uses your eBay developer account: the app opens eBay\'s login and you approve read access once.', 'Orders from Seller Hub, fees from eBay\'s Finances API.']),
+  /* eBay: keys are saved first, then eBay's own sign-in window gives the app read access to orders. */
+  const eApp = h('input', { type: 'text', placeholder: 'e.g. AlexHapp-Celestia-PRD-1a2b3c4d5-6e7f8a9b', spellcheck: false });
+  const eRu = h('input', { type: 'text', placeholder: 'e.g. Alex_Happy-AlexHapp-Celest-abcdef', spellcheck: false });
+  const eCert = h('input', { type: 'password', placeholder: 'PRD-…', autocomplete: 'off' });
+  const eSt = h('span.st'), eRes = h('div.result');
+  const eErr = (e) => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const eSave = async () => {
+    await call('settings:set', { ebay: { appId: eApp.value, ruName: eRu.value } });
+    if (eCert.value) { await call('secret:set', { name: 'ebayCertId', value: eCert.value }); eCert.value = ''; }
+    delete eApp.dataset.touched; delete eRu.dataset.touched;
+    await loadApp();
+  };
+  const eLogin = h('button.btn.primary', { onclick: async () => {
+    eLogin.disabled = true; eRes.textContent = 'Opening eBay sign-in…'; eRes.className = 'result mut';
+    try {
+      await eSave();
+      eRes.textContent = 'Sign in and press "Agree" in the eBay window.';
+      const r = await cv.invoke('ebay:login');
+      eRes.textContent = `Connected: ${r.detail}. Loading up to two years of orders…`; eRes.className = 'result up';
+      await loadApp();
+    } catch (e) { eRes.textContent = eErr(e); eRes.className = 'result dn'; } finally { eLogin.disabled = false; refresh(); }
+  } }, 'Sign in with eBay');
+  const eSync = h('button.btn', { onclick: async () => { await call('sync:now', { platform: 'ebay' }).catch(() => {}); refresh(); } }, 'Sync now');
+  const eDisc = h('button.btn.danger', { onclick: async () => { const r = await call('platform:disconnect', { platform: 'ebay' }).catch(() => null); if (r && r.ok) { toast('eBay disconnected', 'ok'); await loadApp(); refresh(); } } }, 'Disconnect');
+  const ebayCard = h('div.card.conn',
+    h('header', h('div', h('b', 'eBay'), h('small', 'ebay.co.uk · read-only')), eSt),
+    h('ol.steps',
+      h('li', 'On ', link('https://developer.ebay.com/my/keys', 'eBay Developers › Application Keys'), ', use the ', h('b', 'Production'), ' keyset. If eBay says it is not enabled yet, complete its "Marketplace account deletion" step first.'),
+      h('li', 'Next to the Production App ID open ', h('b', 'User Tokens'), ' › ', h('b', 'Get a Token from eBay via Your Application'), ' › ', h('b', 'Add eBay Redirect URL'), '. Set "Your auth accepted URL" to ', h('code', 'https://www.celestialvault.co.uk/ebay-connected'), ' and the declined URL to ', h('code', 'https://www.celestialvault.co.uk/ebay-declined'), ', tick ', h('b', 'OAuth Enabled'), ' and save. These pages never need to exist: the app catches the redirect.'),
+      h('li', 'Copy the ', h('b', 'App ID'), ', ', h('b', 'Cert ID'), ' and the new ', h('b', 'RuName'), ' (eBay Redirect URL name) below, then press ', h('b', 'Sign in with eBay'), '.')),
+    h('div.form', h('label', 'App ID (Client ID)'), eApp, h('label', 'Cert ID (Client Secret)'), eCert, h('label', 'RuName'), eRu),
+    h('div.actions', eLogin, eSync, eDisc), eRes);
+  for (const i of [eApp, eRu]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
+  const el = h('div.grid.conns', shopCard, ebayCard,
     soonCard('tiktok', ['Uses your Partner Center custom app (App Key + Secret): the app opens TikTok\'s login and you approve once.', 'Orders and settlement fees from the TikTok Shop API.']),
     soonCard('whatnot', ['Uses a personal access token from your Whatnot developer page (read orders).', 'Orders from your shows and Buy It Now.']));
   function refresh() {
@@ -341,6 +373,16 @@ function buildConnections() {
     st.textContent = c.configured ? (c.error ? 'error' : c.running ? 'syncing…' : `${c.orders} orders · ${c.lastSync ? ago(c.lastSync) : 'connecting'}`) : 'not connected';
     if (c.error && !res.textContent) { res.textContent = c.error; res.className = 'result dn'; }
     disc.hidden = !c.configured; syncP.hidden = !c.configured;
+    const e = S.app.connections.ebay, es = S.app.settings.ebay || {};
+    if (document.activeElement !== eApp && !eApp.dataset.touched) eApp.value = es.appId || '';
+    if (document.activeElement !== eRu && !eRu.dataset.touched) eRu.value = es.ruName || '';
+    eCert.placeholder = S.app.secrets.ebayCertId ? 'saved (type to replace)' : 'PRD-…';
+    eSt.className = `st pill ${e.configured ? (e.error ? 'refunded' : 'paid') : e.needsLogin ? 'pending' : ''}`;
+    eSt.textContent = e.configured ? (e.error ? 'error' : e.running ? 'syncing…' : `${e.orders} orders · ${e.lastSync ? ago(e.lastSync) : 'connecting'}`) : e.needsLogin ? 'sign-in needed' : 'not connected';
+    if (e.error && !eRes.textContent) { eRes.textContent = e.error; eRes.className = 'result dn'; }
+    eLogin.textContent = e.configured ? 'Sign in again' : 'Sign in with eBay';
+    eLogin.className = e.configured ? 'btn' : 'btn primary';
+    eDisc.hidden = !e.configured && !S.app.secrets.ebayCertId; eSync.hidden = !e.configured;
   }
   for (const i of [shop, cid]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
   return { el, refresh };

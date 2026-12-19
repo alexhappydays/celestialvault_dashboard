@@ -9,18 +9,22 @@
 // - Navigation away from the app is blocked; links open in the system browser only for known platform hosts.
 // - Everything is read-only on the platforms in this version.
 const path = require('path');
+const crypto = require('crypto');
 const fs = require('fs');
 const { app, BrowserWindow, ipcMain, Tray, Menu, Notification, nativeImage, safeStorage, shell, dialog } = require('electron');
 const { Store } = require('./engine/store');
 const { makeHttp } = require('./engine/http');
 const { SalesEngine } = require('./engine/sync');
 const { Shopify, shopDomain } = require('./engine/connectors/shopify');
+const { Ebay, APP_ID_RE, CERT_ID_RE, RUNAME_RE } = require('./engine/connectors/ebay');
 const { PLATFORMS } = require('./engine/model');
 const { DISCORD_RE, TG_TOKEN_RE } = require('./engine/alerts');
 
 const TEST = !!process.env.CV_TEST;
 const DATA = process.env.CV_DATA || path.join(app.getPath('userData'), 'data');
-const SECRET_NAMES = ['shopifyClientSecret', 'telegramBotToken', 'discordWebhook'];
+const SECRET_NAMES = ['shopifyClientSecret', 'ebayCertId', 'ebayRefreshToken', 'telegramBotToken', 'discordWebhook'];
+// Keys the window may set. Sign-in tokens are only ever written by this process.
+const USER_SECRETS = ['shopifyClientSecret', 'ebayCertId', 'telegramBotToken', 'discordWebhook'];
 const OPEN_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(shopify\.com|shopify\.dev|myshopify\.com|ebay\.co\.uk|ebay\.com|tiktokshop\.com|tiktok\.com|whatnot\.com|telegram\.org|t\.me|discord\.com|celestialvault\.co\.uk)(\/|$)/;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
@@ -32,6 +36,7 @@ const log = (lvl, msg) => { const line = `${new Date().toISOString()} ${lvl.toUp
 /* ------------------------------------------------------------------ settings + secrets */
 const DEFAULT_SETTINGS = {
   shopify: { shop: '', clientId: '' },
+  ebay: { appId: '', ruName: '', signedInAt: 0, refreshExpiresAt: 0 },
   postage: { shopify: '', ebay: '', tiktok: '', whatnot: '' },
   alerts: { desktop: true, sound: true, telegram: { enabled: false, chatId: '' }, discord: { enabled: false } },
 };
@@ -65,7 +70,8 @@ const http = makeHttp();
 const soon = (id) => ({ id, soon: true, configured: () => false, orders: async () => [], products: async () => [] });
 const connectors = {
   shopify: new Shopify({ cfg: () => settings.shopify, secret: () => secret('shopifyClientSecret'), http }),
-  ebay: soon('ebay'), tiktok: soon('tiktok'), whatnot: soon('whatnot'),
+  ebay: new Ebay({ cfg: () => settings.ebay, secret: (n) => secret(n), setSecret: (n, v) => setSecret(n, v), http, onLoginNeeded: () => emit('sync', engine.connectionStatus()) }),
+  tiktok: soon('tiktok'), whatnot: soon('whatnot'),
 };
 const emit = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('evt', { type, data }); };
 let engine = null;
@@ -117,6 +123,11 @@ const CHANNELS = {
     a = obj(a, 'settings:set');
     const next = JSON.parse(JSON.stringify(settings));
     if (a.shopify) { const s = obj(a.shopify, 'shopify'); if ('shop' in s) next.shopify.shop = s.shop ? shopDomain(str(s.shop, 'store address')) : ''; if ('clientId' in s) next.shopify.clientId = str(s.clientId, 'Client ID', { max: 100, re: /^[\w-]+$/ }); }
+    if (a.ebay) {
+      const e = obj(a.ebay, 'ebay');
+      if ('appId' in e) { const v = str(e.appId, 'App ID', { max: 130 }); if (v && /-SBX-/.test(v)) fail('that is a Sandbox App ID: use the Production keyset'); if (v && !APP_ID_RE.test(v)) fail('that does not look like an eBay Production App ID (Name-App-PRD-…)'); if (v !== next.ebay.appId) { next.ebay.appId = v; ebaySignedOut(); } }
+      if ('ruName' in e) { const v = str(e.ruName, 'RuName', { max: 130, re: RUNAME_RE }); if (v !== next.ebay.ruName) { next.ebay.ruName = v; ebaySignedOut(); } }
+    }
     if (a.postage) { for (const [p, v] of Object.entries(obj(a.postage, 'postage'))) { platform(p); const m = money(v, `${p} postage`); next.postage[p] = m == null ? '' : (m / 100).toFixed(2); } }
     if (a.alerts) {
       const x = obj(a.alerts, 'alerts');
@@ -129,19 +140,23 @@ const CHANNELS = {
   },
   'secret:set': (a) => {
     a = obj(a, 'secret:set');
-    const name = SECRET_NAMES.includes(a.name) ? a.name : fail('unknown key');
+    const name = USER_SECRETS.includes(a.name) ? a.name : fail('unknown key');
     const value = str(a.value, name, { max: 400 });
     if (value && name === 'discordWebhook' && !DISCORD_RE.test(value)) fail('that is not a Discord webhook URL (https://discord.com/api/webhooks/…)');
     if (value && name === 'telegramBotToken' && !TG_TOKEN_RE.test(value)) fail('that is not a Telegram bot token (from @BotFather, like 123456:ABC…)');
     if (value && name === 'shopifyClientSecret' && !/^[\w-]{16,120}$/.test(value)) fail('that does not look like a Shopify Client Secret');
+    if (value && name === 'ebayCertId' && !CERT_ID_RE.test(value)) fail(/^SBX-/.test(value) ? 'that is a Sandbox Cert ID: use the Production keyset' : 'that does not look like an eBay Production Cert ID (PRD-…)');
+    const prevCert = secret('ebayCertId');
     setSecret(name, value);
     if (name === 'shopifyClientSecret') connectors.shopify.token = null;
+    if (name === 'ebayCertId' && value !== prevCert) ebaySignedOut();
     return { ok: true };
   },
   'connect:test': async (a) => {
     a = obj(a, 'connect:test');
     const c = connectors[platform(a.platform)];
     if (c.soon) return { ok: false, error: 'coming in the next update' };
+    if (c.needsLogin && c.needsLogin()) return { ok: false, error: 'sign in with eBay first' };
     if (!c.configured()) return { ok: false, error: 'fill in every field first' };
     try { const r = await c.test(); engine.sync(a.platform).catch(() => {}); return r; } catch (e) { return { ok: false, error: e.message }; }
   },
@@ -159,11 +174,56 @@ const CHANNELS = {
       if (r.response !== 0) return { ok: false, reason: 'cancelled' };
     }
     if (p === 'shopify') { setSecret('shopifyClientSecret', ''); settings.shopify = { shop: '', clientId: '' }; store.save('settings', settings); connectors.shopify.token = null; }
+    if (p === 'ebay') { setSecret('ebayCertId', ''); ebaySignedOut(); settings.ebay = { ...DEFAULT_SETTINGS.ebay }; store.save('settings', settings); }
     engine.reset(p);
     return { ok: true };
   },
+  'ebay:login': async () => {
+    const c = connectors.ebay;
+    if (!c.keysSet()) fail('save the App ID, Cert ID and RuName first');
+    if (loginOpen) fail('the eBay sign-in window is already open');
+    const code = await ebayLoginWindow(c);
+    const r = await c.exchange(code);
+    settings.ebay.signedInAt = Date.now(); settings.ebay.refreshExpiresAt = r.refreshExpiresAt; store.save('settings', settings);
+    const t = await c.test();
+    engine.sync('ebay').catch(() => {});
+    return t;
+  },
   'open:url': (a) => { a = obj(a, 'open:url'); const u = str(a.url, 'link', { max: 500 }); if (!OPEN_HOSTS.test(u)) fail('that link is not on the allowed list'); shell.openExternal(u); return { ok: true }; },
 };
+
+/* ------------------------------------------------------------------ eBay sign-in */
+function ebaySignedOut() { if (secret('ebayRefreshToken')) setSecret('ebayRefreshToken', ''); connectors.ebay.token = null; }
+const EBAY_HOST = /(^|\.)ebay\.(com|co\.uk)$/;
+let loginOpen = false;
+/** Opens eBay's own sign-in page; resolves with the one-time code from the redirect to the RuName's accepted URL.
+ *  The redirect is caught before it loads, so the accepted URL never has to exist. Nothing else in the app
+ *  can be reached from this window: it has no preload, its own throwaway session, and no pop-ups. */
+function ebayLoginWindow(c) {
+  const state = crypto.randomBytes(16).toString('hex');
+  loginOpen = true;
+  return new Promise((resolve, reject) => {
+    const w = new BrowserWindow({ parent: win, modal: true, width: 520, height: 780, title: 'Sign in with eBay', autoHideMenuBar: true, backgroundColor: '#ffffff',
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `ebay-login-${state}` } });
+    let done = false;
+    const finish = (err, code) => { if (done) return; done = true; loginOpen = false; if (!w.isDestroyed()) w.destroy(); if (err) reject(err); else resolve(code); };
+    const check = (e, url) => {
+      let u; try { u = new URL(url); } catch { return; }
+      const q = u.searchParams;
+      if (EBAY_HOST.test(u.hostname) && !q.has('isAuthSuccessful')) return;          // eBay's own pages
+      if (!q.has('code') && !q.has('isAuthSuccessful') && !q.has('error')) return;    // e.g. a sign-in provider step
+      e.preventDefault();
+      if (q.get('code') && q.get('state') !== state) return finish(new Error('eBay sign-in came back with a mismatched state, so it was ignored. Try again.'));
+      if (q.get('code')) return finish(null, q.get('code'));
+      finish(new Error('eBay sign-in was declined'));
+    };
+    w.webContents.on('will-redirect', check);
+    w.webContents.on('will-navigate', check);
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.on('closed', () => finish(new Error('the eBay sign-in window was closed before you finished')));
+    w.loadURL(c.authorizeUrl(state)).catch(() => { /* a caught redirect aborts the load */ });
+  });
+}
 
 /* ------------------------------------------------------------------ windows */
 function createWindow() {

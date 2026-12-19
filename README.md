@@ -9,8 +9,8 @@ kept on your PC.
 | Stage | What | State |
 |---|---|---|
 | 1 | App, tray, alerts (desktop, sound, Telegram, Discord), products and costs, **Shopify** | done |
-| 2 | **eBay** (login window, orders, fees) | next |
-| 3 | **TikTok Shop** (login window, orders, settlement fees) | |
+| 2 | **eBay** (sign-in window, orders, fees) | done |
+| 3 | **TikTok Shop** (login window, orders, settlement fees) | next |
 | 4 | **Whatnot** (personal access token, orders) | |
 | 5 | Push a SKU to your listings on every platform (with confirmation) | |
 
@@ -42,11 +42,27 @@ are made in the Dev Dashboard.
 The app swaps the ID and secret for short-lived access tokens itself (Shopify's client-credentials grant).
 The first sync loads the last 60 days of orders: Shopify doesn't offer `read_all_orders` to Dev Dashboard apps. Orders stay on your PC once loaded, so history builds up from there.
 
+## Connect eBay
+
+1. On [eBay Developers › Application Keys](https://developer.ebay.com/my/keys) use the **Production** keyset.
+   If eBay says it isn't enabled, complete its "Marketplace account deletion" step first.
+2. Next to the Production App ID open **User Tokens › Get a Token from eBay via Your Application › Add eBay
+   Redirect URL**. Set the auth accepted URL to `https://www.celestialvault.co.uk/ebay-connected` and the
+   declined URL to `https://www.celestialvault.co.uk/ebay-declined`, tick **OAuth Enabled**, save.
+   Those pages never need to exist: the app catches eBay's redirect before it loads.
+3. In **Connections › eBay** enter the App ID, Cert ID and RuName and press **Sign in with eBay**. Sign in
+   in the window that opens and press **Agree**.
+
+The app asks only for read access to orders (`sell.fulfillment.readonly`). The sign-in lasts about 18
+months; when eBay ends it, the app says so and **Sign in again** fixes it. eBay keeps two years of orders.
+
 ## What the numbers mean
 
 - **Sales:** what buyers paid and kept, after refunds and cancellations. It includes postage they paid.
 - **Fees:** platform and payment fees. Shopify keeps its fee when you refund, so refunded orders still count
-  their fee.
+  their fee. eBay fees are the order's marketplace fees as eBay reports them.
+- **eBay sale price:** items − discounts + postage the buyer paid. Taxes and buyer fees that eBay collects
+  and keeps are left out.
 - **Profit:** sales − fees − your postage cost per order (set in Settings) − item costs (set in Products).
   If some units have no cost entered yet, the app says so.
 - **Days:** UK time (Europe/London), including the clock changes.
