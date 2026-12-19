@@ -18,8 +18,8 @@ kept on your PC.
 
 ```powershell
 cd $HOME
-git clone https://github.com/alexhappydays/celestial-vault-dashboard
-cd celestial-vault-dashboard
+git clone https://github.com/alexhappydays/celestialvault_dashboard
+cd celestialvault_dashboard
 npm.cmd install
 npm.cmd start
 ```
