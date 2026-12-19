@@ -110,9 +110,10 @@ test('main.js: the window cannot set or read the eBay refresh token; the sign-in
   const user = main.match(/const USER_SECRETS = \[([^\]]+)\]/)[1];
   assert.doesNotMatch(user, /ebayRefreshToken/);
   assert.match(main, /USER_SECRETS\.includes\(a\.name\)/);
-  const login = main.slice(main.indexOf('function ebayLoginWindow'), main.indexOf('/* ------------------------------------------------------------------ windows */'));
+  const login = main.slice(main.indexOf('function signInWindow'), main.indexOf('/* ------------------------------------------------------------------ windows */'));
   assert.match(login, /sandbox: true/); assert.match(login, /contextIsolation: true/); assert.doesNotMatch(login, /preload/);
-  assert.match(login, /partition: `ebay-login-\$\{state\}`/, 'a throwaway session per sign-in');
+  assert.match(login, /partition: `signin-\$\{state\}`/, 'a throwaway session per sign-in');
   assert.match(login, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
-  assert.match(login, /q\.get\('state'\) !== state/);
+  assert.match(login, /requireState \? back !== state/);
+  assert.match(main, /'ebay:login'[\s\S]{0,400}requireState: true/);
 });

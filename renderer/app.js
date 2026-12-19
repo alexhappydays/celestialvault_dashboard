@@ -64,6 +64,7 @@ function nav() {
 function go(id) {
   S.view = id; nav();
   $('#title').textContent = VIEWS.find((v) => v[0] === id)[1];
+  if (id !== 'overview' && id !== 'orders') $('#subtitle').textContent = '';
   const v = $('#view');
   if (!built[id]) built[id] = BUILD[id]();
   v.replaceChildren(built[id].el);
@@ -142,6 +143,7 @@ function buildOverview() {
       h('div', h('span', 'Your postage'), h('span.num', `−${gbp(T.postage)}`)),
       h('div', h('span', 'Cost of goods'), h('span.num', `−${gbp(T.cogs)}`)),
       h('div.total', h('span', 'Profit'), h(`span.num${T.profit < 0 ? '.dn' : ''}`, gbp(T.profit)))),
+    T.feesPending ? h('div.note', `${T.feesPending} TikTok order${T.feesPending === 1 ? ' is' : 's are'} not settled yet, so ${T.feesPending === 1 ? 'its' : 'their'} fees are not counted yet.`) : null,
     missing ? h('div.note', `${missing} unit${missing === 1 ? '' : 's'} sold have no item cost yet, so profit reads high.`, h('button.btn', { onclick: () => go('products') }, 'Add costs')) : null,
     !Object.values(S.app.settings.postage).some((v) => v !== '' && v != null) ? h('div.note.info', 'Add what postage costs you per order to include it.', h('button.btn', { onclick: () => go('settings') }, 'Set postage')) : null);
   }
@@ -360,8 +362,36 @@ function buildConnections() {
     h('div.form', h('label', 'App ID (Client ID)'), eApp, h('label', 'Cert ID (Client Secret)'), eCert, h('label', 'RuName'), eRu),
     h('div.actions', eLogin, eSync, eDisc), eRes);
   for (const i of [eApp, eRu]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
-  const el = h('div.grid.conns', shopCard, ebayCard,
-    soonCard('tiktok', ['Uses your Partner Center custom app (App Key + Secret): the app opens TikTok\'s login and you approve once.', 'Orders and settlement fees from the TikTok Shop API.']),
+  /* TikTok Shop: an in-house app in Partner Center; TikTok's own page authorises it for the shop. */
+  const tKey = h('input', { type: 'text', placeholder: 'App Key', spellcheck: false });
+  const tSvc = h('input', { type: 'text', placeholder: 'Service ID, or paste the authorisation link', spellcheck: false });
+  const tSec = h('input', { type: 'password', placeholder: 'App Secret', autocomplete: 'off' });
+  const tSt = h('span.st'), tRes = h('div.result');
+  const tLogin = h('button.btn.primary', { onclick: async () => {
+    tLogin.disabled = true; tRes.textContent = 'Opening TikTok Shop…'; tRes.className = 'result mut';
+    try {
+      await call('settings:set', { tiktok: { appKey: tKey.value, serviceId: tSvc.value } });
+      if (tSec.value) { await call('secret:set', { name: 'tiktokAppSecret', value: tSec.value }); tSec.value = ''; }
+      delete tKey.dataset.touched; delete tSvc.dataset.touched;
+      await loadApp();
+      tRes.textContent = 'Log in to your seller account and press "Authorise" in the TikTok window.';
+      const r = await cv.invoke('tiktok:login');
+      tRes.textContent = `Connected: ${r.detail}. Loading your orders; fees appear as TikTok settles each order.`; tRes.className = 'result up';
+      await loadApp();
+    } catch (e) { tRes.textContent = eErr(e); tRes.className = 'result dn'; } finally { tLogin.disabled = false; refresh(); }
+  } }, 'Authorise on TikTok');
+  const tSync = h('button.btn', { onclick: async () => { await call('sync:now', { platform: 'tiktok' }).catch(() => {}); refresh(); } }, 'Sync now');
+  const tDisc = h('button.btn.danger', { onclick: async () => { const r = await call('platform:disconnect', { platform: 'tiktok' }).catch(() => null); if (r && r.ok) { toast('TikTok Shop disconnected', 'ok'); await loadApp(); refresh(); } } }, 'Disconnect');
+  const tiktokCard = h('div.card.conn',
+    h('header', h('div', h('b', 'TikTok Shop'), h('small', 'UK shop · read-only')), tSt),
+    h('ol.steps',
+      h('li', 'In ', link('https://partner.tiktokshop.com/', 'TikTok Shop Partner Center'), ' open ', h('b', 'App & Service'), ' › your ', h('b', 'Seller in-house'), ' app (create one if needed, signed in with the shop\'s admin email).'),
+      h('li', 'Under ', h('b', 'API scopes'), ' add ', h('b', 'Order Information'), ' and ', h('b', 'Finance Information'), '. Set the redirect URL to ', h('code', 'https://www.celestialvault.co.uk/tiktok-connected'), '. It never needs to exist.'),
+      h('li', 'Copy the ', h('b', 'App Key'), ', ', h('b', 'App Secret'), ' and ', h('b', 'Service ID'), ' (or the authorisation link) below, then press ', h('b', 'Authorise on TikTok'), '.')),
+    h('div.form', h('label', 'App Key'), tKey, h('label', 'App Secret'), tSec, h('label', 'Service ID'), tSvc),
+    h('div.actions', tLogin, tSync, tDisc), tRes);
+  for (const i of [tKey, tSvc]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
+  const el = h('div.grid.conns', shopCard, ebayCard, tiktokCard,
     soonCard('whatnot', ['Uses a personal access token from your Whatnot developer page (read orders).', 'Orders from your shows and Buy It Now.']));
   function refresh() {
     if (!S.app) return;
@@ -383,6 +413,16 @@ function buildConnections() {
     eLogin.textContent = e.configured ? 'Sign in again' : 'Sign in with eBay';
     eLogin.className = e.configured ? 'btn' : 'btn primary';
     eDisc.hidden = !e.configured && !S.app.secrets.ebayCertId; eSync.hidden = !e.configured;
+    const t = S.app.connections.tiktok, ts = S.app.settings.tiktok || {};
+    if (document.activeElement !== tKey && !tKey.dataset.touched) tKey.value = ts.appKey || '';
+    if (document.activeElement !== tSvc && !tSvc.dataset.touched) tSvc.value = ts.serviceId || '';
+    tSec.placeholder = S.app.secrets.tiktokAppSecret ? 'saved (type to replace)' : 'App Secret';
+    tSt.className = `st pill ${t.configured ? (t.error ? 'refunded' : 'paid') : t.needsLogin ? 'pending' : ''}`;
+    tSt.textContent = t.configured ? (t.error ? 'error' : t.running ? 'syncing…' : `${ts.shopName || 'shop'} · ${t.orders} orders · ${t.lastSync ? ago(t.lastSync) : 'connecting'}`) : t.needsLogin ? 'authorisation needed' : 'not connected';
+    if (t.error && !tRes.textContent) { tRes.textContent = t.error; tRes.className = 'result dn'; }
+    tLogin.textContent = t.configured ? 'Authorise again' : 'Authorise on TikTok';
+    tLogin.className = t.configured ? 'btn' : 'btn primary';
+    tDisc.hidden = !t.configured && !S.app.secrets.tiktokAppSecret; tSync.hidden = !t.configured;
   }
   for (const i of [shop, cid]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
   return { el, refresh };

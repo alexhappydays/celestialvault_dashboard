@@ -10,8 +10,8 @@ kept on your PC.
 |---|---|---|
 | 1 | App, tray, alerts (desktop, sound, Telegram, Discord), products and costs, **Shopify** | done |
 | 2 | **eBay** (sign-in window, orders, fees) | done |
-| 3 | **TikTok Shop** (login window, orders, settlement fees) | next |
-| 4 | **Whatnot** (personal access token, orders) | |
+| 3 | **TikTok Shop** (authorise window, orders, settlement fees) | done |
+| 4 | **Whatnot** (personal access token, orders) | next |
 | 5 | Push a SKU to your listings on every platform (with confirmation) | |
 
 ## Run it
@@ -55,6 +55,18 @@ The first sync loads the last 60 days of orders: Shopify doesn't offer `read_all
 
 The app asks only for read access to orders (`sell.fulfillment.readonly`). The sign-in lasts about 18
 months; when eBay ends it, the app says so and **Sign in again** fixes it. eBay keeps two years of orders.
+
+## Connect TikTok Shop
+
+1. In [TikTok Shop Partner Center](https://partner.tiktokshop.com/) open **App & Service** and your
+   **Seller in-house** app (create one, signed in with the shop's admin email, if you haven't).
+2. Under **API scopes** add **Order Information** and **Finance Information**. Set the redirect URL to
+   `https://www.celestialvault.co.uk/tiktok-connected` (it never needs to exist).
+3. In **Connections › TikTok Shop** enter the App Key, App Secret and Service ID (or paste the app's
+   authorisation link), press **Authorise on TikTok**, log in and press **Authorise**.
+
+TikTok only reports fees once it settles an order, a few days after delivery. Until then the order counts
+in sales without fees, and the Overview says how many are waiting. The app checks again every few hours.
 
 ## What the numbers mean
 

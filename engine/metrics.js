@@ -39,7 +39,7 @@ function range(name, now = Date.now()) {
   }
 }
 
-const blank = () => ({ sales: 0, orders: 0, units: 0, fees: 0, postage: 0, cogs: 0, profit: 0, refunded: 0, missingCost: 0, shippingCharged: 0 });
+const blank = () => ({ sales: 0, orders: 0, units: 0, fees: 0, postage: 0, cogs: 0, profit: 0, refunded: 0, missingCost: 0, shippingCharged: 0, feesPending: 0 });
 
 /**
  * orders: Order[]; products: Products (costFor); postage: { platform: pence per order }.
@@ -70,7 +70,7 @@ function summarize(orders, { from = 0, to = Infinity, products = null, postage =
         t.units += q; t.revenue += l.unitPrice * q; t.platforms.add(o.platform);
         top.set(key, t);
       }
-      add('sales', o.total); add('orders', 1); add('units', units(o)); add('postage', post); add('cogs', cogs); add('missingCost', missing); add('shippingCharged', o.shipping || 0);
+      add('sales', o.total); add('orders', 1); add('units', units(o)); add('postage', post); add('cogs', cogs); add('missingCost', missing); add('shippingCharged', o.shipping || 0); if (o.feesPending) add('feesPending', 1);
       profit += o.total - post - cogs;
     }
     for (const r of rows) r.profit += profit;
