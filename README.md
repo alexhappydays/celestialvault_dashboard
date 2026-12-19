@@ -1,0 +1,69 @@
+# Celestial Vault Sales
+
+A desktop dashboard for Celestial Vault's sales on **Shopify, eBay, TikTok Shop and Whatnot**: live totals,
+profit after fees, postage and item costs, and an alert for every new sale. Electron, Windows-first, data
+kept on your PC.
+
+## Status
+
+| Stage | What | State |
+|---|---|---|
+| 1 | App, tray, alerts (desktop, sound, Telegram, Discord), products and costs, **Shopify** | done |
+| 2 | **eBay** (login window, orders, fees) | next |
+| 3 | **TikTok Shop** (login window, orders, settlement fees) | |
+| 4 | **Whatnot** (personal access token, orders) | |
+| 5 | Push a SKU to your listings on every platform (with confirmation) | |
+
+## Run it
+
+```powershell
+cd $HOME
+git clone https://github.com/alexhappydays/celestial-vault-dashboard
+cd celestial-vault-dashboard
+npm.cmd install
+npm.cmd start
+```
+
+Closing the window keeps it running in the system tray, so it can keep alerting. To stop it, use **Quit** on
+the tray icon.
+
+## Connect Shopify
+
+Since 1 January 2026, Shopify no longer lets you create new custom apps in the store admin. New custom apps
+are made in the Dev Dashboard.
+
+1. In Shopify admin go to **Settings › Apps › Develop apps**, then open the **Dev Dashboard**. Create an app
+   called `Celestial Vault Sales`.
+2. Give it the scopes `read_orders`, `read_all_orders` and `read_products`. Release a version, then install it
+   on your store.
+3. In the dashboard, go to **Connections › Shopify**. Enter your `…myshopify.com` address and the app's
+   **Client ID** and **Client secret**, then press **Save & connect**.
+
+The app swaps the ID and secret for short-lived access tokens itself (Shopify's client-credentials grant).
+The first sync loads your whole order history.
+
+## What the numbers mean
+
+- **Sales:** what buyers paid and kept, after refunds and cancellations. It includes postage they paid.
+- **Fees:** platform and payment fees. Shopify keeps its fee when you refund, so refunded orders still count
+  their fee.
+- **Profit:** sales − fees − your postage cost per order (set in Settings) − item costs (set in Products).
+  If some units have no cost entered yet, the app says so.
+- **Days:** UK time (Europe/London), including the clock changes.
+
+## Security
+
+- **Keys:** platform keys, tokens and webhook URLs are encrypted with Windows' own key store (Electron
+  safeStorage). They are never shown again, logged, or sent anywhere except the platform they belong to.
+- **Read-only:** the app only reads from the platforms. SKU pushing (stage 5) will ask before every change.
+- **Window lockdown:** the window is sandboxed with a strict content security policy and a fixed list of
+  actions. Links open in your browser only for known platform sites.
+
+## Develop
+
+```
+npm test          # unit and wiring tests (no network)
+```
+
+`test/fixtures/shopify-orders.json` holds Celestial Vault's real Shopify orders as of 18 Dec 2026, without
+customer details. The totals tests check against it: £1,129.50 from 11 orders, and £49.39 in fees.

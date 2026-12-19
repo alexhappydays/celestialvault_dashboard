@@ -1,0 +1,15 @@
+{
+  "name": "celestial-vault-dashboard",
+  "productName": "Celestial Vault Sales",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Live sales dashboard for Celestial Vault across Shopify, eBay, TikTok Shop and Whatnot",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js test/*.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}
