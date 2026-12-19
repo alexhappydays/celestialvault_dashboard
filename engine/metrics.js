@@ -14,6 +14,15 @@ const { PLATFORMS, counts, units } = require('./model');
 const TZ = 'Europe/London';
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const ukDay = (t) => dayFmt.format(new Date(t));
+const whenFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
+const WEEK = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+/** UK weekday (Mon = 0) and part of the day (0: 00–08, 1: 08–12, 2: 12–17, 3: 17–24) of t. */
+function ukSlot(t) {
+  const parts = whenFmt.formatToParts(new Date(t));
+  const wd = WEEK[parts.find((p) => p.type === 'weekday').value];
+  const h = Number(parts.find((p) => p.type === 'hour').value);
+  return { wd, part: h < 8 ? 0 : h < 12 ? 1 : h < 17 ? 2 : 3 };
+}
 
 /** Start of the UK day containing t (ms). */
 function ukDayStart(t) {
@@ -47,6 +56,7 @@ const blank = () => ({ sales: 0, orders: 0, units: 0, fees: 0, postage: 0, cogs:
  */
 function summarize(orders, { from = 0, to = Infinity, products = null, postage = {} } = {}) {
   const total = blank(), byPlatform = {}, days = new Map(), top = new Map();
+  const heat = Array.from({ length: 4 }, () => Array(7).fill(0));   // sales by part of day x weekday
   for (const p of Object.keys(PLATFORMS)) byPlatform[p] = blank();
   for (const o of orders) {
     if (!(o.createdAt >= from && o.createdAt <= to)) continue;
@@ -76,12 +86,12 @@ function summarize(orders, { from = 0, to = Infinity, products = null, postage =
     for (const r of rows) r.profit += profit;
     const day = ukDay(o.createdAt);
     const d = days.get(day) || { day, sales: {}, profit: 0, orders: 0 };
-    if (counts(o)) { d.sales[o.platform] = (d.sales[o.platform] || 0) + o.total; d.orders++; }
+    if (counts(o)) { d.sales[o.platform] = (d.sales[o.platform] || 0) + o.total; d.orders++; const sl = ukSlot(o.createdAt); heat[sl.part][sl.wd] += o.total; }
     d.profit += profit;
     days.set(day, d);
   }
   const topProducts = [...top.values()].map((t) => ({ ...t, platforms: [...t.platforms] })).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
-  return { total, byPlatform, byDay: fillDays([...days.values()], from, to), topProducts };
+  return { total, byPlatform, byDay: fillDays([...days.values()], from, to), topProducts, heat };
 }
 /** Every UK day in the range appears once (zero days included) so charts are continuous. */
 function fillDays(days, from, to) {
@@ -99,4 +109,4 @@ function fillDays(days, from, to) {
   return out;
 }
 
-module.exports = { summarize, range, ukDay, ukDayStart, TZ };
+module.exports = { summarize, range, ukDay, ukDayStart, ukSlot, TZ };

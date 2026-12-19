@@ -118,9 +118,28 @@ class SalesEngine {
     const out = {};
     for (const [p, c] of Object.entries(this.connectors)) {
       const s = this.state[p];
-      out[p] = { label: PLATFORMS[p].label, configured: c.configured(), running: s.running, lastSync: s.lastSync, backfilled: s.backfilled, error: s.error, orders: Object.keys(s.orders).length, needsLogin: !!(c.needsLogin && c.needsLogin()) };
+      out[p] = { label: PLATFORMS[p].label, configured: c.configured(), running: s.running, lastSync: s.lastSync, backfilled: s.backfilled, error: s.error, orders: Object.keys(s.orders).length, needsLogin: !!(c.needsLogin && c.needsLogin()), imported: Object.values(s.orders).filter((o) => o.source === 'csv').length, lastImport: s.lastImport || null };
     }
     return out;
+  }
+  /** Orders from a file (e.g. a TikTok Seller Center export). Merged by order id; never announced as new sales. */
+  importOrders(p, orders) {
+    const s = this.state[p];
+    if (!s) throw new Error('unknown platform');
+    let added = 0, updated = 0;
+    for (const o of orders) {
+      if (o.platform !== p || !o.key) continue;
+      if (s.orders[o.key]) {
+        if (s.orders[o.key].source !== 'csv') continue;   // an order the live connection already holds wins
+        updated++;
+      } else added++;
+      s.orders[o.key] = o;
+    }
+    s.lastImport = this.now();
+    this.store.save(`orders-${p}`, { ...s, running: undefined, error: undefined });
+    this.emit('sync', this.connectionStatus());
+    this.emit('data', { at: this.now() });
+    return { added, updated, total: Object.keys(s.orders).length };
   }
   /** Forgets a platform's stored orders (after disconnecting it). */
   reset(p) {

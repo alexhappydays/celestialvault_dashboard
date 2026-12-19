@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Celestial Vault: a vault door's wheel in ink on a warm cream tile. Flat, no glow. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6ebdd"/>
+      <stop offset="1" stop-color="#ead6bd"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#tile)"/>
+  <rect x="64.5" y="64.5" width="895" height="895" rx="211.5" fill="none" stroke="#1b1410" stroke-opacity=".08"/>
+  <g fill="none" stroke="#1b1410" stroke-linecap="round" stroke-width="44" transform="translate(512 512)">
+    <circle r="268"/>
+    <circle r="66"/>
+    <line x1="0" y1="-66" x2="0" y2="-170"/>
+    <line x1="-57.2" y1="33" x2="-147.2" y2="85"/>
+    <line x1="57.2" y1="33" x2="147.2" y2="85"/>
+  </g>
+  <g fill="#1b1410" transform="translate(512 512)">
+    <circle cx="0" cy="-176" r="36"/>
+    <circle cx="-152.4" cy="88" r="36"/>
+    <circle cx="152.4" cy="88" r="36"/>
+  </g>
+</svg>

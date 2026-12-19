@@ -10,7 +10,7 @@ kept on your PC.
 |---|---|---|
 | 1 | App, tray, alerts (desktop, sound, Telegram, Discord), products and costs, **Shopify** | done |
 | 2 | **eBay** (sign-in window, orders, fees) | done |
-| 3 | **TikTok Shop** (authorise window, orders, settlement fees) | done |
+| 3 | **TikTok Shop**: Seller Center CSV import (estimated fees); live API once you have Partner Center | done |
 | 4 | **Whatnot** (personal access token, orders, estimated fees) | done |
 | 5 | Push a SKU to your listings on every platform (with confirmation) | next |
 
@@ -60,6 +60,14 @@ months; when eBay ends it, the app says so and **Sign in again** fixes it. eBay 
 
 ## Connect TikTok Shop
 
+**Without Partner Center (no registered company):** in Seller Center open **Orders**, pick a date range, press
+**Export** and choose **CSV**. In **Connections › TikTok Shop** press **Import orders** and choose the file.
+Importing again updates orders already in the app. Fees are estimated at UK standard rates (9% of the sale
+including postage, plus £0.50 per self-shipped order); change them on the card if yours differ.
+
+**With Partner Center (live):**
+
+
 1. In [TikTok Shop Partner Center](https://partner.tiktokshop.com/) open **App & Service** and your
    **Seller in-house** app (create one, signed in with the shop's admin email, if you haven't).
 2. Under **API scopes** add **Order Information** and **Finance Information**. Set the redirect URL to
@@ -103,9 +111,19 @@ if yours differ (a VAT number, a promotion, a sales tier). Your Whatnot statemen
 
 ## Develop
 
+The window is React + TypeScript + Tailwind (shadcn layout: `ui/src/components/ui`), built by Vite from `ui/`
+into `renderer/`, which Electron loads from disk. `npm start` builds then launches.
+
 ```
-npm test          # unit and wiring tests (no network)
+npm run build       # build the window
+npm run typecheck   # TypeScript
+npm test            # unit and wiring tests (no network)
+node tools/render-icons.js <playwright>   # re-render assets/*.png from icon.svg / tray.svg
 ```
+
+Rules for the window: it talks to the main process only through `window.cv` (the channels in `preload.js`);
+no `dangerouslySetInnerHTML`, no inline `<style>` (the CSP blocks it), and inputs keep their own draft so a
+live refresh never wipes what you are typing.
 
 `test/fixtures/shopify-orders.json` holds Celestial Vault's real Shopify orders as of 18 Dec 2026, without
 customer details. The totals tests check against it: £1,129.50 from 11 orders, and £49.39 in fees.

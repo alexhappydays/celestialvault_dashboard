@@ -6,10 +6,26 @@
   "description": "Live sales dashboard for Celestial Vault across Shopify, eBay, TikTok Shop and Whatnot",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
+    "start": "vite build --logLevel warn && electron .",
+    "build": "vite build",
+    "typecheck": "tsc -p ui",
     "test": "node --test test/*.test.js test/*.test.mjs"
   },
   "devDependencies": {
-    "electron": "^45.6.1"
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

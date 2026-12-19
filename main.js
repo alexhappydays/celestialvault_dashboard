@@ -18,6 +18,7 @@ const { SalesEngine } = require('./engine/sync');
 const { Shopify, shopDomain } = require('./engine/connectors/shopify');
 const { Ebay, APP_ID_RE, CERT_ID_RE, RUNAME_RE } = require('./engine/connectors/ebay');
 const { Whatnot, TOKEN_RE: WN_TOKEN_RE } = require('./engine/connectors/whatnot');
+const { importTiktokCsv, estimateFees: ttEstimate } = require('./engine/connectors/tiktok-csv');
 const { Tiktok, serviceIdFrom, APP_KEY_RE: TT_KEY_RE, SECRET_RE: TT_SECRET_RE } = require('./engine/connectors/tiktok');
 const { PLATFORMS } = require('./engine/model');
 const { DISCORD_RE, TG_TOKEN_RE } = require('./engine/alerts');
@@ -39,7 +40,7 @@ const log = (lvl, msg) => { const line = `${new Date().toISOString()} ${lvl.toUp
 const DEFAULT_SETTINGS = {
   shopify: { shop: '', clientId: '' },
   ebay: { appId: '', ruName: '', signedInAt: 0, refreshExpiresAt: 0 },
-  tiktok: { appKey: '', serviceId: '', shopCipher: '', shopName: '', signedInAt: 0, refreshExpiresAt: 0 },
+  tiktok: { appKey: '', serviceId: '', shopCipher: '', shopName: '', signedInAt: 0, refreshExpiresAt: 0, csvRates: { commission: '9', fixed: '0.5' } },
   whatnot: { rates: { commission: '6.67', processing: '2.42', fixed: '0.25', vat: true } },
   postage: { shopify: '', ebay: '', tiktok: '', whatnot: '' },
   alerts: { desktop: true, sound: true, telegram: { enabled: false, chatId: '' }, discord: { enabled: false } },
@@ -127,6 +128,7 @@ const CHANNELS = {
   'settings:set': (a) => {
     a = obj(a, 'settings:set');
     const next = JSON.parse(JSON.stringify(settings));
+    if ('theme' in a) { if (a.theme !== 'dark' && a.theme !== 'light') fail('theme must be dark or light'); next.theme = a.theme; }
     if (a.shopify) { const s = obj(a.shopify, 'shopify'); if ('shop' in s) next.shopify.shop = s.shop ? shopDomain(str(s.shop, 'store address')) : ''; if ('clientId' in s) next.shopify.clientId = str(s.clientId, 'Client ID', { max: 100, re: /^[\w-]+$/ }); }
     if (a.ebay) {
       const e = obj(a.ebay, 'ebay');
@@ -145,6 +147,15 @@ const CHANNELS = {
       whatnotRatesChanged = JSON.stringify(r) !== JSON.stringify(next.whatnot.rates);
       next.whatnot.rates = r;
     }
+    let tiktokRatesChanged = false;
+    if (a.tiktok && a.tiktok.csvRates) {
+      const w = obj(a.tiktok.csvRates, 'TikTok fees');
+      const r = { ...next.tiktok.csvRates };
+      if ('commission' in w) { const n = Number(w.commission); if (w.commission === '' || !Number.isFinite(n) || n < 0 || n > 30) fail('Commission must be a percentage between 0 and 30'); r.commission = String(n); }
+      if ('fixed' in w) { const n = Number(w.fixed); if (w.fixed === '' || !Number.isFinite(n) || n < 0 || n > 5) fail('The fee per order must be between £0 and £5'); r.fixed = String(n); }
+      tiktokRatesChanged = JSON.stringify(r) !== JSON.stringify(next.tiktok.csvRates);
+      next.tiktok.csvRates = r;
+    }
     if (a.tiktok) {
       const t = obj(a.tiktok, 'tiktok');
       if ('appKey' in t) { const v = str(t.appKey, 'App Key', { max: 40, re: TT_KEY_RE }); if (v !== next.tiktok.appKey) { next.tiktok.appKey = v; tiktokSignedOut(next.tiktok); } }
@@ -158,6 +169,11 @@ const CHANNELS = {
       if (x.discord) { const d = obj(x.discord, 'discord'); if ('enabled' in d) next.alerts.discord.enabled = !!d.enabled; }
     }
     settings = next; store.save('settings', settings);
+    if (tiktokRatesChanged) {                                    // re-estimate imported TikTok orders
+      const s = engine.state.tiktok;
+      for (const o of Object.values(s.orders)) if (o.source === 'csv') o.fees = o.status === 'cancelled' || o.status === 'pending' ? 0 : ttEstimate(o.total, settings.tiktok.csvRates);
+      engine.importOrders('tiktok', []);
+    }
     if (whatnotRatesChanged && connectors.whatnot.configured()) { engine.reset('whatnot'); engine.sync('whatnot').catch(() => {}); }   // re-estimate every order
     return { ok: true, settings };
   },
@@ -216,6 +232,16 @@ const CHANNELS = {
     const t = await c.test();
     engine.sync('ebay').catch(() => {});
     return t;
+  },
+  'tiktok:import': async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Import TikTok Shop orders', buttonLabel: 'Import', properties: ['openFile'], filters: [{ name: 'TikTok order export (CSV)', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    const file = r.filePaths[0];
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > 30 * 1024 * 1024) fail('that file is too large to be an order export');
+    const parsed = importTiktokCsv(fs.readFileSync(file, 'utf8'), { rates: settings.tiktok.csvRates });
+    const res = engine.importOrders('tiktok', parsed.orders);
+    return { ok: true, read: parsed.orders.length, ...res, file: path.basename(file) };
   },
   'tiktok:login': async () => {
     const c = connectors.tiktok;
