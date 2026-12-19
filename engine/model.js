@@ -16,10 +16,10 @@
 //   url          the order's page on the platform, if known
 // }
 const PLATFORMS = Object.freeze({
-  shopify: { label: 'Shopify', color: '#95bf47' },
-  ebay: { label: 'eBay', color: '#3665f3' },
-  tiktok: { label: 'TikTok Shop', color: '#fe2c55' },
-  whatnot: { label: 'Whatnot', color: '#f5c518' },
+  shopify: { label: 'Shopify', color: 'oklch(0.80 0.07 150)' },
+  ebay: { label: 'eBay', color: 'oklch(0.74 0.07 250)' },
+  tiktok: { label: 'TikTok Shop', color: 'oklch(0.74 0.09 15)' },
+  whatnot: { label: 'Whatnot', color: 'oklch(0.86 0.06 95)' },
 });
 
 /** "141.70" | 141.7 -> 14170 pence. Rejects anything that is not a finite number. */

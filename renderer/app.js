@@ -34,8 +34,7 @@ const ICONS = {
 const icon = (n, cls = '') => s('svg', { viewBox: '0 0 24 24', fill: 'currentColor', class: cls }, s('path', { d: ICONS[n] }));
 function toast(msg, kind = '') { const t = h(`div.toast${kind ? '.' + kind : ''}`, msg); $('#toasts').append(t); setTimeout(() => t.remove(), kind === 'sale' ? 8000 : 4200); }
 async function call(ch, arg) { try { return await cv.invoke(ch, arg); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err'); throw e; } }
-const ABBR = { shopify: 'S', ebay: 'e', tiktok: 'T', whatnot: 'W' };
-const pl = (p, P) => h('span.pl', { style: { background: (P[p] || {}).color || '#555' } }, ABBR[p] || '?');
+const pl = (p, P) => h('span.dot', { style: { background: (P[p] || {}).color || 'var(--ink3)' } });
 
 /** A soft two-note chime (no audio files). */
 function chime() {
@@ -60,7 +59,7 @@ const built = {};
 
 function nav() {
   const n = $('#nav');
-  n.replaceChildren(...VIEWS.map(([id, label]) => h(`button${S.view === id ? '.on' : ''}`, { onclick: () => go(id), dataset: { v: id } }, icon(id), label)));
+  n.replaceChildren(...VIEWS.map(([id, label]) => h(`button${S.view === id ? '.on' : ''}`, { onclick: () => go(id), dataset: { v: id } }, label)));
 }
 function go(id) {
   S.view = id; nav();
@@ -79,9 +78,9 @@ function topActions() {
   box.replaceChildren(...kids);
 }
 const RANGES = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days'], ['mtd', 'This month'], ['ytd', 'This year'], ['all', 'All time']];
-const rangeSeg = h('div.seg', ...RANGES.map(([id, l]) => h('button', { dataset: { r: id }, onclick: () => { S.range = id; markRange(); refreshData(); } }, l)));
+const rangeSeg = h('div.tabs', ...RANGES.map(([id, l]) => h('button', { dataset: { r: id }, onclick: () => { S.range = id; markRange(); refreshData(); } }, l)));
 function markRange() { rangeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.r === S.range)); }
-const syncBtn = h('button.btn', { onclick: async () => { syncBtn.disabled = true; syncBtn.firstChild.classList.add('spin'); try { await call('sync:now', {}); toast('Synced', 'ok'); } catch { /* shown */ } finally { syncBtn.disabled = false; syncBtn.firstChild.classList.remove('spin'); } } }, icon('sync'), 'Sync now');
+const syncBtn = h('button.btn.ghost', { onclick: async () => { syncBtn.disabled = true; syncBtn.firstChild.classList.add('spin'); try { await call('sync:now', {}); toast('Synced', 'ok'); } catch { /* shown */ } finally { syncBtn.disabled = false; syncBtn.firstChild.classList.remove('spin'); } } }, icon('sync'), 'Sync now');
 
 async function refreshData() {
   try { S.dash = await cv.invoke('dash:get', { rangeName: S.range }); } catch { return; }
@@ -93,49 +92,58 @@ async function refreshData() {
 function sideStatus() {
   const c = (S.dash && S.dash.connections) || (S.app && S.app.connections) || {};
   const P = S.app.platforms;
-  $('#sideStatus').replaceChildren(h('div.dimt', 'Platforms'), ...Object.entries(c).map(([p, x]) => h('div.pf', h('span.dot', { style: { background: x.configured ? (x.error ? 'var(--dn)' : P[p].color) : 'var(--surface3)' } }), x.label, h('small', x.running ? 'syncing…' : x.error ? 'error' : x.configured ? (x.lastSync ? ago(x.lastSync) : 'waiting') : 'not set'))));
+  $('#sideStatus').replaceChildren(h('div.lbl', 'Platforms'), ...Object.entries(c).map(([p, x]) => h('div.pf', h('span.dot', { style: { background: x.configured ? (x.error ? 'var(--dn)' : P[p].color) : 'var(--raise2)' } }), x.label, h('small', x.running ? 'syncing…' : x.error ? 'error' : x.configured ? (x.lastSync ? ago(x.lastSync) : 'waiting') : 'not set'))));
 }
 
 /* ------------------------------------------------------------------ OVERVIEW */
 function buildOverview() {
-  const kpi = (id, label, hero = false) => { const b = h('b', '—'), sm = h('small', ''); const el = h(`div.card.kpi${hero ? '.hero' : ''}`, h('span', label), b, sm); return { id, el, b, sm }; };
-  const K = [kpi('sales', 'Sales', true), kpi('profit', 'Profit'), kpi('orders', 'Orders'), kpi('units', 'Units sold'), kpi('fees', 'Platform fees')];
-  const chartBox = h('div'), legend = h('div.legend');
+  const fig = () => h('b.fig', '—');
+  const hero = { id: 'sales', b: fig(), sm: h('small') };
+  const stat = (id, label) => { const k = { id, b: fig(), sm: h('small') }; k.el = h('li.stat', h('span.lab', label), k.b, k.sm); return k; };
+  const K = [hero, stat('profit', 'Profit'), stat('orders', 'Orders'), stat('units', 'Units sold'), stat('fees', 'Platform fees')];
+  const chartBox = h('div.chartbox'), legend = h('div.legend');
   const splitBox = h('div'), feedBox = h('div.feed'), topBox = h('div'), wfBox = h('div');
-  const emptyCta = h('div.note.info', 'No platform is connected yet. Connect Shopify to load your sales.', h('button.btn', { onclick: () => go('connections') }, 'Connect'));
+  const emptyCta = h('div.note.info.lead', 'No platform is connected yet. Connect Shopify to load your sales.', h('button.btn.primary', { onclick: () => go('connections') }, 'Connect Shopify'));
+  const sect = (title, extra, body) => h('section.block', h('header', h('h2', title), h('span.grow'), extra), body);
   const el = h('div',
     emptyCta,
-    h('div.grid.kpis', K.map((k) => k.el)),
-    h('div.grid.row2', h('div.card', h("h3", "Sales", h("span.grow"), legend), chartBox), h('div.card', h('h3', 'By platform'), splitBox)),
-    h('div.grid.row3', h('div.card', h('h3', 'Top products', h('span.grow'), h('small', 'by revenue')), topBox), h('div.grid', h('div.card', h('h3', 'Live sales', h('span.grow'), h('small', 'checked every minute')), feedBox), h('div.card', h('h3', 'Where the money went'), wfBox))));
+    h('div.headline', h('div.hero', h('span.lab', 'Sales'), hero.b, hero.sm), h('ul.stats', K.slice(1).map((k) => k.el))),
+    h('div.cols.a', sect('Sales over time', legend, chartBox), sect('By platform', null, splitBox)),
+    h('div.cols.b', sect('Top products', h('small', 'by revenue'), topBox),
+      h('div.stack', sect('Live sales', h('small', 'checked every minute'), feedBox), sect('Where the money went', null, wfBox))));
+  let lastDays = null;
+  new ResizeObserver(() => { if (lastDays) chartBox.replaceChildren(barChart(lastDays, S.app.platforms, chartBox.clientWidth)); }).observe(chartBox);
   function refresh() {
     const D = S.dash; if (!D) return;
     const P = S.app.platforms;
     emptyCta.hidden = Object.values(D.connections).some((c) => c.configured);
     const T = D.total, prev = D.previous;
-    const vals = { sales: [gbp0(T.sales), T.sales, prev && prev.sales], profit: [gbp0(T.profit), T.profit, prev && prev.profit], orders: [String(T.orders), T.orders, prev && prev.orders], units: [String(T.units), T.units, prev && prev.units], fees: [gbp0(T.fees), T.fees, prev && prev.fees] };
+    const vals = { sales: [gbp(T.sales), T.sales, prev && prev.sales], profit: [gbp0(T.profit), T.profit, prev && prev.profit], orders: [String(T.orders), T.orders, prev && prev.orders], units: [String(T.units), T.units, prev && prev.units], fees: [gbp0(T.fees), T.fees, prev && prev.fees] };
+    const showDelta = S.range !== 'all';
     for (const k of K) {
       const [txt, cur, pv] = vals[k.id];
       k.b.textContent = txt;
-      const d = delta(cur, pv);
-      const sub = k.id === 'sales' ? `avg order ${T.orders ? gbp(Math.round(T.sales / T.orders)) : '—'}` : k.id === 'profit' ? (T.sales ? `${((T.profit / T.sales) * 100).toFixed(0)}% margin` : '') : k.id === 'fees' ? (T.sales ? `${((T.fees / T.sales) * 100).toFixed(1)}% of sales` : '') : k.id === 'units' ? `${T.refunded ? gbp(T.refunded) + ' refunded' : 'no refunds'}` : '';
-      k.sm.replaceChildren(d == null || S.range === 'all' ? '' : h(`span.d.${(k.id === 'fees' ? -d : d) >= 0 ? 'up' : 'dn'}`, `${d >= 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(0)}%`), d == null || S.range === 'all' ? '' : 'vs previous · ', sub);
+      const d = showDelta ? delta(cur, pv) : null;
+      const sub = k.id === 'sales' ? `${T.orders ? `${gbp(Math.round(T.sales / T.orders))} average order` : 'no orders yet'}` : k.id === 'profit' ? (T.sales ? `${((T.profit / T.sales) * 100).toFixed(0)}% margin` : '') : k.id === 'fees' ? (T.sales ? `${((T.fees / T.sales) * 100).toFixed(1)}% of sales` : '') : k.id === 'units' ? (T.refunded ? `${gbp(T.refunded)} refunded` : 'no refunds') : '';
+      const good = k.id === 'fees' ? -d : d;
+      k.sm.replaceChildren(d == null ? '' : h(`span.d.${good >= 0 ? 'up' : 'dn'}`, `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(0)}%`), sub);
     }
-    legend.replaceChildren(...Object.entries(P).map(([p, x]) => h('span', h('i', { style: { background: x.color } }), x.label)));
-    chartBox.replaceChildren(barChart(D.byDay, P));
+    legend.replaceChildren(...Object.entries(P).map(([p, x]) => h('span', h('span.dot', { style: { background: x.color } }), x.label)));
+    lastDays = D.byDay;
+    chartBox.replaceChildren(barChart(D.byDay, P, chartBox.clientWidth));
     splitBox.replaceChildren(split(D.byPlatform, T, P, D.connections));
-    topBox.replaceChildren(D.topProducts.length ? h('table', h('thead', h('tr', h('th', 'Product'), h('th', 'Platforms'), h('th.r', 'Units'), h('th.r', 'Revenue'))), h('tbody', ...D.topProducts.slice(0, 8).map((t) => h('tr', h('td', h('div.t', t.name), t.sku ? h('small', t.sku) : null), h('td', ...t.platforms.map((p) => h('span.badge', h('span.dot', { style: { background: P[p].color } })))), h('td.r', String(t.units)), h('td.r', gbp(t.revenue))))))
+    topBox.replaceChildren(D.topProducts.length ? h('table', h('thead', h('tr', h('th', 'Product'), h('th', 'Sold on'), h('th.r', 'Units'), h('th.r', 'Revenue'))), h('tbody', ...D.topProducts.slice(0, 8).map((t) => h('tr', h('td', h('div.t', t.name), t.sku ? h('small', t.sku) : null), h('td', ...t.platforms.map((p) => h('span.badge', h('span.dot', { style: { background: P[p].color } }), P[p].label))), h('td.r', String(t.units)), h('td.r', gbp(t.revenue))))))
       : h('div.empty', 'No sales in this period.'));
-    feedBox.replaceChildren(...(D.feed.length ? D.feed.map((f) => h(`div.it${S.newKeys.has(f.key) ? '.new' : ''}`, pl(f.platform, P), h('div', h('b', gbp(f.total)), h('small', f.body)), h('small.dimt', ago(f.t)))) : [h('div.empty', 'New sales appear here within a minute, with a sound and a notification.')]));
+    feedBox.replaceChildren(...(D.feed.length ? D.feed.map((f) => h(`div.it${S.newKeys.has(f.key) ? '.new' : ''}`, h('span.amt.num', gbp(f.total)), h('span.when', ago(f.t)), h('small', f.body), h('span.who', pl(f.platform, P), (P[f.platform] || {}).label || ''))) : [h('div.empty', 'New sales appear here within a minute, with a chime and a notification.')]));
     const missing = T.missingCost;
     wfBox.replaceChildren(h('div.waterfall',
       h('div', h('span', 'Sales'), h('span.num', gbp(T.sales))),
-      h('div', h('span', 'Platform & payment fees'), h('span.num.dn', `−${gbp(T.fees)}`)),
-      h('div', h('span', 'Your postage'), h('span.num.dn', `−${gbp(T.postage)}`)),
-      h('div', h('span', 'Cost of goods'), h('span.num.dn', `−${gbp(T.cogs)}`)),
-      h('div.total', h('span', 'Profit'), h(`span.num.${T.profit >= 0 ? 'up' : 'dn'}`, gbp(T.profit)))),
-    missing ? h('div.note', `${missing} unit${missing === 1 ? '' : 's'} sold have no item cost yet, so profit is overstated.`, h('button.btn', { onclick: () => go('products') }, 'Add costs')) : null,
-    !Object.values(S.app.settings.postage).some((v) => v !== '' && v != null) ? h('div.note.info', 'Set what postage costs you per order to include it in profit.', h('button.btn', { onclick: () => go('settings') }, 'Set postage')) : null);
+      h('div', h('span', 'Platform and payment fees'), h('span.num', `−${gbp(T.fees)}`)),
+      h('div', h('span', 'Your postage'), h('span.num', `−${gbp(T.postage)}`)),
+      h('div', h('span', 'Cost of goods'), h('span.num', `−${gbp(T.cogs)}`)),
+      h('div.total', h('span', 'Profit'), h(`span.num${T.profit < 0 ? '.dn' : ''}`, gbp(T.profit)))),
+    missing ? h('div.note', `${missing} unit${missing === 1 ? '' : 's'} sold have no item cost yet, so profit reads high.`, h('button.btn', { onclick: () => go('products') }, 'Add costs')) : null,
+    !Object.values(S.app.settings.postage).some((v) => v !== '' && v != null) ? h('div.note.info', 'Add what postage costs you per order to include it.', h('button.btn', { onclick: () => go('settings') }, 'Set postage')) : null);
   }
   return { el, refresh };
 }
@@ -154,32 +162,31 @@ export function bucket(days) {
   }
   return [...out.values()];
 }
-function barChart(rawDays, P) {
+function barChart(rawDays, P, width) {
   const days = bucket(rawDays);
-  const W = 900, H = 260, L = 52, B = 26, T = 8, R = 6;
+  const W = Math.max(320, Math.round(width || 900)), H = 240, L = 46, B = 28, T = 8, R = 0;
   const platforms = Object.keys(P);
   const tot = days.map((d) => platforms.reduce((a, p) => a + (d.sales[p] || 0), 0));
   const { max, step } = niceMax(Math.max(0, ...tot));
-  const svg = s('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
+  const svg = s('svg', { class: 'chart', width: W, height: H, viewBox: `0 0 ${W} ${H}` });
   const y = (v) => T + (H - T - B) * (1 - v / max);
-  for (let v = 0; v <= max + 1e-9; v += step) { svg.append(s('line', { class: 'axis', x1: L, x2: W - R, y1: y(v), y2: y(v) }), s('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, gbp(v, 0))); }
+  for (let v = 0; v <= max + 1e-9; v += step) { svg.append(s('line', { class: 'axis', x1: L, x2: W - R, y1: Math.round(y(v)) + 0.5, y2: Math.round(y(v)) + 0.5 }), s('text', { x: 0, y: y(v) + 4 }, gbp(v, 0))); }
   if (!days.length) return svg;
-  const bw = (W - L - R) / days.length, gap = Math.min(6, bw * 0.25);
-  const every = Math.ceil(days.length / 10);
+  const bw = (W - L - R) / days.length, gap = Math.max(1, Math.min(10, bw * 0.42));
+  const every = Math.ceil(days.length / Math.max(3, Math.floor(W / 90)));
   days.forEach((d, i) => {
     const g = s('g', { class: 'col' });
     let acc = 0;
     for (const p of platforms) {
       const v = d.sales[p] || 0; if (!v) continue;
-      const r = Math.min(4, (bw - gap) / 2);
-      g.append(s('rect', { class: 'bar', x: L + i * bw + gap / 2, y: y(acc + v), width: Math.max(1, bw - gap), height: Math.max(0, y(acc) - y(acc + v)), rx: acc + v === tot[i] ? r : 0, fill: P[p].color }));
+      g.append(s('rect', { class: 'bar', x: L + i * bw + gap / 2, y: y(acc + v), width: Math.max(1, bw - gap), height: Math.max(0, y(acc) - y(acc + v) - (acc ? 1 : 0)), rx: acc + v === tot[i] ? Math.min(2, (bw - gap) / 2) : 0, fill: P[p].color }));
       acc += v;
     }
     const hit = s('rect', { class: 'hit', x: L + i * bw, y: T, width: bw, height: H - T - B });
     hit.addEventListener('mousemove', (e) => tip(e, d, P));
     hit.addEventListener('mouseleave', () => { $('#tip').hidden = true; });
     g.append(hit); svg.append(g);
-    if (i % every === 0) svg.append(s('text', { x: L + i * bw + bw / 2, y: H - 8, 'text-anchor': 'middle' }, new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-GB', d.unit === 'month' ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })));
+    if (i % every === 0) svg.append(s('text', { x: L + i * bw + bw / 2, y: H - 6, 'text-anchor': 'middle' }, new Date(`${d.day}T12:00:00Z`).toLocaleDateString('en-GB', d.unit === 'month' ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' })));
   });
   return svg;
 }
@@ -196,15 +203,12 @@ function tip(e, d, P) {
 function split(byP, T, P, conns) {
   const entries = Object.entries(P).map(([p, x]) => [p, x, (byP[p] || {}).sales || 0]);
   const tot = entries.reduce((a, e) => a + e[2], 0);
-  const svg = s('svg', { viewBox: '0 0 100 100' });
-  const C = 2 * Math.PI * 38;
-  svg.append(s('circle', { cx: 50, cy: 50, r: 38, fill: 'none', stroke: '#1f2435', 'stroke-width': 13 }));
-  let off = 0;
-  for (const [, x, v] of entries) { if (!v || !tot) continue; const len = (v / tot) * C; svg.append(s('circle', { cx: 50, cy: 50, r: 38, fill: 'none', stroke: x.color, 'stroke-width': 13, 'stroke-dasharray': `${Math.max(0, len - 1.2)} ${C}`, 'stroke-dashoffset': -off, transform: 'rotate(-90 50 50)' })); off += len; }
-  svg.append(s('text', { x: 50, y: 48, 'text-anchor': 'middle', fill: '#e9ebf3', 'font-size': 11, 'font-weight': 650 }, gbp(tot, 0)), s('text', { x: 50, y: 61, 'text-anchor': 'middle', fill: '#5d6379', 'font-size': 7.5 }, 'total sales'));
-  return h('div.split', svg, h('ul', ...entries.map(([p, x, v]) => h('li', h('span', h('span.dot', { style: { background: x.color } }), x.label), h('b.num', gbp(v)),
-    h('div.bar-mini', h('i', { style: { width: `${tot ? (v / tot) * 100 : 0}%`, background: x.color } })),
-    h('small', conns[p] && conns[p].configured ? `${(byP[p] || {}).orders || 0} orders · fees ${gbp((byP[p] || {}).fees || 0)}` : 'not connected')))));
+  const bar = tot ? h('div.share', ...entries.filter((e) => e[2] > 0).map(([, x, v]) => h('i', { title: x.label, style: { flex: String(v), background: x.color } }))) : h('div.share.none', h('i'));
+  return h('div', bar, h('ul.plist', ...entries.map(([p, x, v]) => {
+    const on = (conns[p] && conns[p].configured) || v > 0;   // stored sales still count after a disconnect
+    return h(`li${on ? '' : '.off'}`, h('span', h('span.dot', { style: { background: on ? x.color : 'var(--raise2)' } }), x.label), h('span.num', on ? `${gbp(v)}${tot ? `  ·  ${Math.round((v / tot) * 100)}%` : ''}` : '—'),
+      h('small', on ? `${(byP[p] || {}).orders || 0} orders · ${gbp((byP[p] || {}).fees || 0)} fees` : 'not connected'));
+  })));
 }
 
 /* ------------------------------------------------------------------ ORDERS */
@@ -239,7 +243,7 @@ function buildOrders() {
           h('td.r', gbp(o.total), o.refunded ? h('div', h('small', `${gbp(o.refunded)} refunded`)) : null), h('td.r.mut', gbp(o.fees)), h('td.r.mut', o.cogs ? gbp(o.cogs) : '—'), h(`td.r.${profit >= 0 ? 'up' : 'dn'}`, gbp(profit)));
       }))) : h('div.empty', 'No orders match.'));
   }
-  const el = h('div.card', h('div.toolbar', chips, h('span.grow'), count, search), body, h('div.dimt', { style: { marginTop: '10px', fontSize: '12px' } }, '*Profit per order is before your postage; the overview includes postage.'));
+  const el = h('div', h('div.toolbar', chips, h('span.grow'), count, search), body, h('div.dimt', { style: { marginTop: '10px', fontSize: '12px' } }, '*Profit per order is before your postage; the overview includes postage.'));
   return { el, refresh };
 }
 
@@ -274,7 +278,7 @@ function buildProducts() {
     body.replaceChildren(
       h('div.card', h('h3', 'Your products', h('span.grow'), h('small', `${gRows.length} matched · cost per unit is used for profit`)),
         gRows.length ? h('table', h('thead', h('tr', h('th', 'Product'), h('th', 'SKU'), h('th', 'Listings'), h('th.r', 'Units'), h('th.r', 'Revenue'), h('th.r', 'Cost each'))),
-          h('tbody', ...gRows.map((g) => h('tr', h('td', h('div.t', g.name)), h('td', skuInput(g)), h('td', ...g.rows.map((r) => h('span.badge', { title: r.title }, h('span.dot', { style: { background: P[r.platform].color } }), P[r.platform].label, ' ', h('a.lk', { title: 'Remove from this product', onclick: () => act(() => call('products:unassign', { ref: r.ref })) }, '×')))),
+          h('tbody', ...gRows.map((g) => h('tr', h('td', h('div.t', g.name)), h('td', skuInput(g)), h('td', ...g.rows.map((r) => h('span.badge', { title: r.title }, h('span.dot', { style: { background: P[r.platform].color } }), P[r.platform].label, h('button.x', { title: 'Remove from this product', 'aria-label': `Remove ${P[r.platform].label} listing from this product`, onclick: () => act(() => call('products:unassign', { ref: r.ref })) }, '×')))),
             h('td.r', String(units(g.rows))), h('td.r', gbp(rev(g.rows))), h('td.r', costInput(g))))))
           : h('div.empty', 'Nothing matched yet. Create products from your listings below: one product per real item, then add its cost.')),
       h('div.card', { style: { marginTop: '16px' } }, h('h3', 'Listings not matched yet', h('span.grow'), h('small', `${loose.length} listings`),
@@ -286,9 +290,9 @@ function buildProducts() {
             return h('tr', h('td', h('div.t', r.title)), h('td', h('span.badge', h('span.dot', { style: { background: P[r.platform].color } }), P[r.platform].label)), h('td.nw', h('small', r.sku || '—')), h('td.r', String(r.units)), h('td.r', gbp(r.revenue)),
               h('td.r', h('div.actions.row', h('button.btn', { onclick: () => act(() => call('products:create', { name: r.title, sku: r.sku || '', members: [r.ref] }).then(() => toast('Product created: add its cost above', 'ok'))) }, 'New product'), groups.size ? sel : null)));
           }))) : h('div.empty', 'Every listing is matched.')));
-    sugBox.replaceChildren(...(t.suggestions.length ? [h('div.note.info', `${t.suggestions.length} listing${t.suggestions.length === 1 ? '' : 's'} look like the same item on another platform.`, ...t.suggestions.slice(0, 3).map((x) => h('button.btn', { onclick: () => act(async () => { if (x.group) await call('products:assign', { ref: x.ref, group: x.group }); else { const row = t.rows.find((r) => r.ref === x.with); await call('products:create', { name: row ? row.title : 'Product', sku: (row && row.sku) || '', members: [x.with, x.ref] }); } }) }, `Match ${x.ref.split(':')[0]} item`)))] : []));
+    sugBox.replaceChildren(...(t.suggestions.length ? [h('div.note.info.lead', `${t.suggestions.length} listing${t.suggestions.length === 1 ? ' looks' : 's look'} like a product you already sell.`, ...t.suggestions.slice(0, 3).map((x) => h('button.btn', { onclick: () => act(async () => { if (x.group) await call('products:assign', { ref: x.ref, group: x.group }); else { const row = t.rows.find((r) => r.ref === x.with); await call('products:create', { name: row ? row.title : 'Product', sku: (row && row.sku) || '', members: [x.with, x.ref] }); } }) }, `Match ${(S.app.platforms[x.ref.split(':')[0]] || {}).label || ''} listing`)))] : []));
   }
-  const el = h('div', sugBox, body, h('div.note.info', { style: { marginTop: '16px' } }, 'Same SKU on every platform = matched automatically. Pushing a SKU to your listings on each platform comes with the next updates.'));
+  const el = h('div', sugBox, body, h('div.note.info', { style: { marginTop: '28px' } }, 'Same SKU on every platform = matched automatically. Pushing a SKU to your listings on each platform comes with the next updates.'));
   return { el, refresh: () => refresh(false) };
 }
 
@@ -315,14 +319,14 @@ function buildConnections() {
   const link = (url, text) => h('a.lk', { onclick: () => call('open:url', { url }).catch(() => {}) }, text);
   const P = () => S.app.platforms;
   const shopCard = h('div.card.conn',
-    h('header', h('span.pl', { style: { background: 'var(--shopify)' } }, 'S'), h('div', h('b', 'Shopify'), h('small', 'celestialvault.co.uk · read-only')), st),
+    h('header', h('div', h('b', 'Shopify'), h('small', 'celestialvault.co.uk · read-only')), st),
     h('ol.steps',
       h('li', 'Open ', link('https://dev.shopify.com/dashboard', 'Shopify Dev Dashboard'), ' (Shopify admin › Settings › Apps › Develop apps links there) and create an app called ', h('code', 'Celestial Vault Sales'), '.'),
-      h('li', 'In its configuration give it the scopes ', h('code', 'read_orders'), ' ', h('code', 'read_all_orders'), ' ', h('code', 'read_products'), ', release a version, then install it on your store.'),
+      h('li', 'In its configuration give it the scopes ', h('code', 'read_orders'), ' and ', h('code', 'read_products'), ', release a version, then install it on your store.'),
       h('li', 'Copy the app\'s ', h('b', 'Client ID'), ' and ', h('b', 'Client secret'), ' from its settings into the boxes below.')),
     h('div.form', h('label', 'Store address'), shop, h('label', 'Client ID'), cid, h('label', 'Client secret'), sec),
     h('div.actions', save, syncP, disc), res);
-  const soonCard = (p, needs) => h('div.card.conn.soon', h('header', pl(p, P()), h('div', h('b', P()[p].label), h('small', 'next update')), h('span.st.pill', 'coming next')), h('ol.steps', ...needs.map((n) => h('li', n))));
+  const soonCard = (p, needs) => h('div.card.conn.soon', h('header', h('div', h('b', P()[p].label), h('small', 'next update')), h('span.st.pill', 'coming next')), h('ol.steps', ...needs.map((n) => h('li', n))));
   const el = h('div.grid.conns', shopCard,
     soonCard('ebay', ['Uses your eBay developer account: the app opens eBay\'s login and you approve read access once.', 'Orders from Seller Hub, fees from eBay\'s Finances API.']),
     soonCard('tiktok', ['Uses your Partner Center custom app (App Key + Secret): the app opens TikTok\'s login and you approve once.', 'Orders and settlement fees from the TikTok Shop API.']),
@@ -357,7 +361,7 @@ function buildSettings() {
   tgChat.addEventListener('change', () => call('settings:set', { alerts: { telegram: { chatId: tgChat.value } } }).then(loadApp).then(() => toast('Chat id saved', 'ok')).catch(() => {}));
   dcHook.addEventListener('change', () => call('secret:set', { name: 'discordWebhook', value: dcHook.value }).then(() => { dcHook.value = ''; toast('Discord webhook saved', 'ok'); return loadApp(); }).catch(() => {}));
   const test = h('button.btn', { onclick: () => { if (S.app.settings.alerts.sound) chime(); call('alerts:test').then(() => toast('Test alert sent', 'ok')).catch(() => {}); } }, 'Send a test alert');
-  const dataDir = h('small');
+  const dataDir = h('small.dimt');
   const el = h('div.grid', { style: { gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)' } },
     h('div.card', h('h3', 'Postage cost per order'), ...postRows, h('div.dimt', { style: { fontSize: '12px', marginTop: '10px' } }, 'Used for profit. Postage your buyers paid is already part of sales.')),
     h('div.card', h('h3', 'New-sale alerts'),
