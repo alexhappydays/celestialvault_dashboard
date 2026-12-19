@@ -143,6 +143,7 @@ function buildOverview() {
       h('div', h('span', 'Your postage'), h('span.num', `−${gbp(T.postage)}`)),
       h('div', h('span', 'Cost of goods'), h('span.num', `−${gbp(T.cogs)}`)),
       h('div.total', h('span', 'Profit'), h(`span.num${T.profit < 0 ? '.dn' : ''}`, gbp(T.profit)))),
+    (D.byPlatform.whatnot || {}).orders ? h('div.note.info', 'Whatnot fees are estimated from your fee rates (Connections › Whatnot).') : null,
     T.feesPending ? h('div.note', `${T.feesPending} TikTok order${T.feesPending === 1 ? ' is' : 's are'} not settled yet, so ${T.feesPending === 1 ? 'its' : 'their'} fees are not counted yet.`) : null,
     missing ? h('div.note', `${missing} unit${missing === 1 ? '' : 's'} sold have no item cost yet, so profit reads high.`, h('button.btn', { onclick: () => go('products') }, 'Add costs')) : null,
     !Object.values(S.app.settings.postage).some((v) => v !== '' && v != null) ? h('div.note.info', 'Add what postage costs you per order to include it.', h('button.btn', { onclick: () => go('settings') }, 'Set postage')) : null);
@@ -328,7 +329,6 @@ function buildConnections() {
       h('li', 'Copy the app\'s ', h('b', 'Client ID'), ' and ', h('b', 'Client secret'), ' from its settings into the boxes below.')),
     h('div.form', h('label', 'Store address'), shop, h('label', 'Client ID'), cid, h('label', 'Client secret'), sec),
     h('div.actions', save, syncP, disc), res);
-  const soonCard = (p, needs) => h('div.card.conn.soon', h('header', h('div', h('b', P()[p].label), h('small', 'next update')), h('span.st.pill', 'coming next')), h('ol.steps', ...needs.map((n) => h('li', n))));
   /* eBay: keys are saved first, then eBay's own sign-in window gives the app read access to orders. */
   const eApp = h('input', { type: 'text', placeholder: 'e.g. AlexHapp-Celestia-PRD-1a2b3c4d5-6e7f8a9b', spellcheck: false });
   const eRu = h('input', { type: 'text', placeholder: 'e.g. Alex_Happy-AlexHapp-Celest-abcdef', spellcheck: false });
@@ -391,8 +391,39 @@ function buildConnections() {
     h('div.form', h('label', 'App Key'), tKey, h('label', 'App Secret'), tSec, h('label', 'Service ID'), tSvc),
     h('div.actions', tLogin, tSync, tDisc), tRes);
   for (const i of [tKey, tSvc]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
-  const el = h('div.grid.conns', shopCard, ebayCard, tiktokCard,
-    soonCard('whatnot', ['Uses a personal access token from your Whatnot developer page (read orders).', 'Orders from your shows and Buy It Now.']));
+  /* Whatnot: a personal access token; fees are estimated from the seller's rates (the API has none). */
+  const wTok = h('input', { type: 'password', placeholder: 'wn_pat_tk_…', autocomplete: 'off' });
+  const rate = (ph) => h('input.cost', { type: 'number', min: 0, step: 0.01, placeholder: ph });
+  const wCom = rate('6.67'), wPro = rate('2.42'), wFix = rate('0.25'), wVat = h('input.toggle', { type: 'checkbox' });
+  const wSt = h('span.st'), wRes = h('div.result');
+  const saveRates = () => call('settings:set', { whatnot: { rates: { commission: wCom.value, processing: wPro.value, fixed: wFix.value, vat: wVat.checked } } }).then(loadApp).then(() => toast('Whatnot fee rates saved: orders are re-estimated', 'ok')).catch(() => {});
+  for (const i of [wCom, wPro, wFix]) i.addEventListener('change', saveRates);
+  wVat.addEventListener('change', saveRates);
+  const wSave = h('button.btn.primary', { onclick: async () => {
+    wSave.disabled = true; wRes.textContent = 'Connecting…'; wRes.className = 'result mut';
+    try {
+      if (wTok.value) { await call('secret:set', { name: 'whatnotToken', value: wTok.value }); wTok.value = ''; }
+      const r = await call('connect:test', { platform: 'whatnot' });
+      wRes.textContent = r.ok ? `Connected: ${r.detail}. Loading every order; the first load can take a few minutes.` : `Not connected: ${r.error}`;
+      wRes.className = `result ${r.ok ? 'up' : 'dn'}`;
+      await loadApp();
+    } catch (e) { wRes.textContent = eErr(e); wRes.className = 'result dn'; } finally { wSave.disabled = false; refresh(); }
+  } }, 'Save & connect');
+  const wSync = h('button.btn', { onclick: async () => { await call('sync:now', { platform: 'whatnot' }).catch(() => {}); refresh(); } }, 'Sync now');
+  const wDisc = h('button.btn.danger', { onclick: async () => { const r = await call('platform:disconnect', { platform: 'whatnot' }).catch(() => null); if (r && r.ok) { toast('Whatnot disconnected', 'ok'); await loadApp(); refresh(); } } }, 'Disconnect');
+  const whatnotCard = h('div.card.conn',
+    h('header', h('div', h('b', 'Whatnot'), h('small', 'shows and Buy It Now · read-only')), wSt),
+    h('ol.steps',
+      h('li', 'Signed in as the account owner, open ', link('https://www.whatnot.com/dashboard/developer?tab=tokens', 'Whatnot › Developer › Personal access tokens'), ' and press ', h('b', 'Generate new token'), '.'),
+      h('li', 'Name it ', h('code', 'Celestial Vault Sales'), ', choose an expiry (no expiry means no renewing), and tick only ', h('b', 'Orders: read'), '. Whatnot shows the token once, so copy it straight away.'),
+      h('li', 'Paste it below and press ', h('b', 'Save & connect'), '.')),
+    h('div.form', h('label', 'Access token'), wTok),
+    h('div.setrow', h('div.grow', 'Commission', h('small', 'percentage of the sale price')), wCom, h('span.mut', '%')),
+    h('div.setrow', h('div.grow', 'Payment processing', h('small', 'percentage of the order total, plus a fixed fee')), wPro, h('span.mut', '% +  £'), wFix),
+    h('div.setrow', h('div.grow', 'VAT on fees', h('small', 'off if you gave Whatnot a VAT number')), wVat),
+    h('div.dimt', { style: { fontSize: '12.5px', margin: '6px 0 18px' } }, 'Whatnot\'s API does not report fees, so they are estimated with these rates (UK standard). Your Whatnot statement has the exact figures.'),
+    h('div.actions', wSave, wSync, wDisc), wRes);
+  const el = h('div.grid.conns', shopCard, ebayCard, tiktokCard, whatnotCard);
   function refresh() {
     if (!S.app) return;
     const c = S.app.connections.shopify;
@@ -423,6 +454,14 @@ function buildConnections() {
     tLogin.textContent = t.configured ? 'Authorise again' : 'Authorise on TikTok';
     tLogin.className = t.configured ? 'btn' : 'btn primary';
     tDisc.hidden = !t.configured && !S.app.secrets.tiktokAppSecret; tSync.hidden = !t.configured;
+    const w = S.app.connections.whatnot, wr = (S.app.settings.whatnot || {}).rates || {};
+    wTok.placeholder = S.app.secrets.whatnotToken ? 'saved (paste a new one to replace)' : 'wn_pat_tk_…';
+    for (const [i, k] of [[wCom, 'commission'], [wPro, 'processing'], [wFix, 'fixed']]) if (document.activeElement !== i) i.value = wr[k] ?? '';
+    wVat.checked = wr.vat !== false;
+    wSt.className = `st pill ${w.configured ? (w.error ? 'refunded' : 'paid') : ''}`;
+    wSt.textContent = w.configured ? (w.error ? 'error' : w.running ? 'syncing…' : `${w.orders} orders · ${w.lastSync ? ago(w.lastSync) : 'connecting'}`) : 'not connected';
+    if (w.error && !wRes.textContent) { wRes.textContent = w.error; wRes.className = 'result dn'; }
+    wDisc.hidden = !w.configured; wSync.hidden = !w.configured;
   }
   for (const i of [shop, cid]) i.addEventListener('input', () => { i.dataset.touched = '1'; });
   return { el, refresh };

@@ -17,15 +17,16 @@ const { makeHttp } = require('./engine/http');
 const { SalesEngine } = require('./engine/sync');
 const { Shopify, shopDomain } = require('./engine/connectors/shopify');
 const { Ebay, APP_ID_RE, CERT_ID_RE, RUNAME_RE } = require('./engine/connectors/ebay');
+const { Whatnot, TOKEN_RE: WN_TOKEN_RE } = require('./engine/connectors/whatnot');
 const { Tiktok, serviceIdFrom, APP_KEY_RE: TT_KEY_RE, SECRET_RE: TT_SECRET_RE } = require('./engine/connectors/tiktok');
 const { PLATFORMS } = require('./engine/model');
 const { DISCORD_RE, TG_TOKEN_RE } = require('./engine/alerts');
 
 const TEST = !!process.env.CV_TEST;
 const DATA = process.env.CV_DATA || path.join(app.getPath('userData'), 'data');
-const SECRET_NAMES = ['shopifyClientSecret', 'ebayCertId', 'ebayRefreshToken', 'tiktokAppSecret', 'tiktokRefreshToken', 'telegramBotToken', 'discordWebhook'];
+const SECRET_NAMES = ['shopifyClientSecret', 'ebayCertId', 'ebayRefreshToken', 'tiktokAppSecret', 'tiktokRefreshToken', 'whatnotToken', 'telegramBotToken', 'discordWebhook'];
 // Keys the window may set. Sign-in tokens are only ever written by this process.
-const USER_SECRETS = ['shopifyClientSecret', 'ebayCertId', 'tiktokAppSecret', 'telegramBotToken', 'discordWebhook'];
+const USER_SECRETS = ['shopifyClientSecret', 'ebayCertId', 'tiktokAppSecret', 'whatnotToken', 'telegramBotToken', 'discordWebhook'];
 const OPEN_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(shopify\.com|shopify\.dev|myshopify\.com|ebay\.co\.uk|ebay\.com|tiktokshop\.com|tiktok\.com|whatnot\.com|telegram\.org|t\.me|discord\.com|celestialvault\.co\.uk)(\/|$)/;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
@@ -39,6 +40,7 @@ const DEFAULT_SETTINGS = {
   shopify: { shop: '', clientId: '' },
   ebay: { appId: '', ruName: '', signedInAt: 0, refreshExpiresAt: 0 },
   tiktok: { appKey: '', serviceId: '', shopCipher: '', shopName: '', signedInAt: 0, refreshExpiresAt: 0 },
+  whatnot: { rates: { commission: '6.67', processing: '2.42', fixed: '0.25', vat: true } },
   postage: { shopify: '', ebay: '', tiktok: '', whatnot: '' },
   alerts: { desktop: true, sound: true, telegram: { enabled: false, chatId: '' }, discord: { enabled: false } },
 };
@@ -69,13 +71,12 @@ const secret = (n) => secretsCache[n] || '';
 
 /* ------------------------------------------------------------------ engine */
 const http = makeHttp();
-const soon = (id) => ({ id, soon: true, configured: () => false, orders: async () => [], products: async () => [] });
 const connectors = {
   shopify: new Shopify({ cfg: () => settings.shopify, secret: () => secret('shopifyClientSecret'), http }),
   ebay: new Ebay({ cfg: () => settings.ebay, secret: (n) => secret(n), setSecret: (n, v) => setSecret(n, v), http, onLoginNeeded: () => emit('sync', engine.connectionStatus()) }),
   tiktok: new Tiktok({ cfg: () => settings.tiktok, secret: (n) => secret(n), setSecret: (n, v) => setSecret(n, v), saveCfg: (patch) => { Object.assign(settings.tiktok, patch); store.save('settings', settings); },
     cache: { load: () => store.load('tiktok-finance', {}), save: (c) => store.save('tiktok-finance', c) }, http, onLoginNeeded: () => emit('sync', engine.connectionStatus()) }),
-  whatnot: soon('whatnot'),
+  whatnot: new Whatnot({ cfg: () => settings.whatnot, secret: (n) => secret(n), cache: { load: () => store.load('whatnot-items', {}), save: (c) => store.save('whatnot-items', c) }, http }),
 };
 const emit = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('evt', { type, data }); };
 let engine = null;
@@ -132,6 +133,18 @@ const CHANNELS = {
       if ('appId' in e) { const v = str(e.appId, 'App ID', { max: 130 }); if (v && /-SBX-/.test(v)) fail('that is a Sandbox App ID: use the Production keyset'); if (v && !APP_ID_RE.test(v)) fail('that does not look like an eBay Production App ID (Name-App-PRD-…)'); if (v !== next.ebay.appId) { next.ebay.appId = v; ebaySignedOut(); } }
       if ('ruName' in e) { const v = str(e.ruName, 'RuName', { max: 130, re: RUNAME_RE }); if (v !== next.ebay.ruName) { next.ebay.ruName = v; ebaySignedOut(); } }
     }
+    let whatnotRatesChanged = false;
+    if (a.whatnot) {
+      const w = obj(obj(a.whatnot, 'whatnot').rates || {}, 'Whatnot fees');
+      const pct = (v, name) => { const n = Number(v); if (v === '' || !Number.isFinite(n) || n < 0 || n > 30) fail(`${name} must be a percentage between 0 and 30`); return String(n); };
+      const r = { ...next.whatnot.rates };
+      if ('commission' in w) r.commission = pct(w.commission, 'Commission');
+      if ('processing' in w) r.processing = pct(w.processing, 'Processing fee');
+      if ('fixed' in w) { const n = Number(w.fixed); if (w.fixed === '' || !Number.isFinite(n) || n < 0 || n > 5) fail('The fixed fee must be between £0 and £5'); r.fixed = String(n); }
+      if ('vat' in w) { if (typeof w.vat !== 'boolean') fail('VAT must be on or off'); r.vat = w.vat; }
+      whatnotRatesChanged = JSON.stringify(r) !== JSON.stringify(next.whatnot.rates);
+      next.whatnot.rates = r;
+    }
     if (a.tiktok) {
       const t = obj(a.tiktok, 'tiktok');
       if ('appKey' in t) { const v = str(t.appKey, 'App Key', { max: 40, re: TT_KEY_RE }); if (v !== next.tiktok.appKey) { next.tiktok.appKey = v; tiktokSignedOut(next.tiktok); } }
@@ -145,6 +158,7 @@ const CHANNELS = {
       if (x.discord) { const d = obj(x.discord, 'discord'); if ('enabled' in d) next.alerts.discord.enabled = !!d.enabled; }
     }
     settings = next; store.save('settings', settings);
+    if (whatnotRatesChanged && connectors.whatnot.configured()) { engine.reset('whatnot'); engine.sync('whatnot').catch(() => {}); }   // re-estimate every order
     return { ok: true, settings };
   },
   'secret:set': (a) => {
@@ -154,6 +168,7 @@ const CHANNELS = {
     if (value && name === 'discordWebhook' && !DISCORD_RE.test(value)) fail('that is not a Discord webhook URL (https://discord.com/api/webhooks/…)');
     if (value && name === 'telegramBotToken' && !TG_TOKEN_RE.test(value)) fail('that is not a Telegram bot token (from @BotFather, like 123456:ABC…)');
     if (value && name === 'shopifyClientSecret' && !/^[\w-]{16,120}$/.test(value)) fail('that does not look like a Shopify Client Secret');
+    if (value && name === 'whatnotToken' && !WN_TOKEN_RE.test(value)) fail('that is not a Whatnot personal access token (it starts with wn_pat_tk_)');
     if (value && name === 'tiktokAppSecret' && !TT_SECRET_RE.test(value)) fail('that does not look like a TikTok Shop App Secret');
     if (value && name === 'ebayCertId' && !CERT_ID_RE.test(value)) fail(/^SBX-/.test(value) ? 'that is a Sandbox Cert ID: use the Production keyset' : 'that does not look like an eBay Production Cert ID (PRD-…)');
     const prevCert = secret('ebayCertId'), prevTt = secret('tiktokAppSecret');
@@ -186,6 +201,7 @@ const CHANNELS = {
     }
     if (p === 'shopify') { setSecret('shopifyClientSecret', ''); settings.shopify = { shop: '', clientId: '' }; store.save('settings', settings); connectors.shopify.token = null; }
     if (p === 'ebay') { setSecret('ebayCertId', ''); ebaySignedOut(); settings.ebay = { ...DEFAULT_SETTINGS.ebay }; store.save('settings', settings); }
+    if (p === 'whatnot') { setSecret('whatnotToken', ''); store.save('whatnot-items', {}); }
     if (p === 'tiktok') { setSecret('tiktokAppSecret', ''); tiktokSignedOut(settings.tiktok); settings.tiktok = { ...DEFAULT_SETTINGS.tiktok }; store.save('settings', settings); store.save('tiktok-finance', {}); }
     engine.reset(p);
     return { ok: true };

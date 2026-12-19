@@ -11,8 +11,8 @@ kept on your PC.
 | 1 | App, tray, alerts (desktop, sound, Telegram, Discord), products and costs, **Shopify** | done |
 | 2 | **eBay** (sign-in window, orders, fees) | done |
 | 3 | **TikTok Shop** (authorise window, orders, settlement fees) | done |
-| 4 | **Whatnot** (personal access token, orders) | next |
-| 5 | Push a SKU to your listings on every platform (with confirmation) | |
+| 4 | **Whatnot** (personal access token, orders, estimated fees) | done |
+| 5 | Push a SKU to your listings on every platform (with confirmation) | next |
 
 ## Run it
 
@@ -67,6 +67,18 @@ months; when eBay ends it, the app says so and **Sign in again** fixes it. eBay 
 
 TikTok only reports fees once it settles an order, a few days after delivery. Until then the order counts
 in sales without fees, and the Overview says how many are waiting. The app checks again every few hours.
+
+## Connect Whatnot
+
+1. Signed in as the account owner, open [Whatnot › Developer › Personal access tokens](https://www.whatnot.com/dashboard/developer?tab=tokens)
+   and press **Generate new token**.
+2. Name it `Celestial Vault Sales`, pick an expiry, and tick only **Orders: read**. Copy the token
+   (`wn_pat_tk_…`) straight away: Whatnot shows it once.
+3. Paste it in **Connections › Whatnot** and press **Save & connect**.
+
+Whatnot's API doesn't report fees, so the app estimates them with UK standard rates (6.67% commission on
+the sale price, 2.42% + £0.25 processing on the order total, VAT on both). Change them on the Whatnot card
+if yours differ (a VAT number, a promotion, a sales tier). Your Whatnot statement has the exact figures.
 
 ## What the numbers mean
 
