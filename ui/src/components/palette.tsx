@@ -62,7 +62,7 @@ export function Palette() {
               <Search size={17} className="faint flex-none" aria-hidden="true" />
               <input ref={input} value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }} placeholder="Jump to, change the range, or search orders…" aria-label="Command or order search"
                 aria-activedescendant={shown[at] ? `cmd-${shown[at]!.id}` : undefined} aria-controls="cmd-list" role="combobox" aria-expanded="true"
-                className="h-[58px] flex-1 bg-transparent text-[15.5px] font-medium outline-none placeholder:text-[var(--faint)] focus-visible:outline-none" />
+                className="bare h-[58px] flex-1 bg-transparent text-[15.5px] font-medium outline-none placeholder:text-[var(--faint)]" />
               <kbd className="key">Esc</kbd>
             </div>
             <ul ref={list} id="cmd-list" role="listbox" className="scroll m-0 max-h-[min(420px,56vh)] list-none overflow-y-auto p-2">
