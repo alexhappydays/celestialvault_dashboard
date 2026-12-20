@@ -10,21 +10,26 @@ const { pence } = require('../model');
 const API_VERSION = '2026-10';
 const SHOP_RE = /^[a-z0-9][a-z0-9-]{0,60}\.myshopify\.com$/;
 
-const ORDERS_QUERY = `query Orders($first: Int!, $after: String, $q: String) {
+/** The orders query. Returns are read only when the app has the read_returns scope. */
+const ordersQuery = (withReturns = false) => `query Orders($first: Int!, $after: String, $q: String) {
   orders(first: $first, after: $after, query: $q, sortKey: UPDATED_AT) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      id name createdAt updatedAt cancelledAt test displayFinancialStatus
+      id name createdAt updatedAt cancelledAt test displayFinancialStatus displayFulfillmentStatus
       currentTotalPriceSet { shopMoney { amount currencyCode } }
+      totalPriceSet { shopMoney { amount } }
       totalShippingPriceSet { shopMoney { amount } }
       totalTaxSet { shopMoney { amount } }
       totalRefundedSet { shopMoney { amount } }
       currentTotalDiscountsSet { shopMoney { amount } }
-      lineItems(first: 100) { nodes { sku name quantity currentQuantity variant { id sku } product { id title } originalUnitPriceSet { shopMoney { amount } } } }
+      lineItems(first: 100) { nodes { id sku name quantity currentQuantity variant { id sku } product { id title } originalUnitPriceSet { shopMoney { amount } } } }
       transactions(first: 50) { kind status fees { amount { amount } } }
+      refunds(first: 50) { id createdAt processedAt return { id } totalRefundedSet { shopMoney { amount } } refundLineItems(first: 100) { nodes { quantity restocked restockType lineItem { id } } } }${withReturns ? `
+      returns(first: 10) { nodes { status createdAt } }` : ''}
     }
   }
 }`;
+const ORDERS_QUERY = ordersQuery(false);
 const PRODUCTS_QUERY = `query Products($first: Int!, $after: String) {
   products(first: $first, after: $after) {
     pageInfo { hasNextPage endCursor }
@@ -43,14 +48,19 @@ function shopDomain(input) {
 const numericId = (gid) => String(gid || '').split('/').pop();
 const STATUS = { PAID: 'paid', PARTIALLY_REFUNDED: 'partially_refunded', REFUNDED: 'refunded', VOIDED: 'cancelled', EXPIRED: 'cancelled', PENDING: 'pending', AUTHORIZED: 'pending', PARTIALLY_PAID: 'pending' };
 
+const RETURN_STATE = { REQUESTED: 'requested', OPEN: 'open', DECLINED: 'declined', CLOSED: 'closed', CANCELED: 'closed' };
+const FULFILLED = new Set(['FULFILLED', 'PARTIALLY_FULFILLED', 'IN_PROGRESS', 'RESTOCKED']);
+const UNSENT = new Set(['UNFULFILLED', 'ON_HOLD', 'PENDING_FULFILLMENT', 'OPEN', 'SCHEDULED', 'REQUEST_DECLINED']);
+
 /** One Shopify GraphQL order node -> the common Order shape. */
 function mapOrder(n, shop) {
   const fin = String(n.displayFinancialStatus || '').toUpperCase();
   let status = STATUS[fin] || 'paid';
-  if (n.cancelledAt && status !== 'refunded') status = 'cancelled';
+  if (n.cancelledAt) status = 'cancelled';             // a cancellation is not a sale, refunded or not
   let fees = 0;
   for (const t of n.transactions || []) if (String(t.status).toUpperCase() === 'SUCCESS') for (const f of t.fees || []) fees += pence(f.amount && f.amount.amount);
-  const lines = ((n.lineItems && n.lineItems.nodes) || []).map((l) => ({
+  const nodes = (n.lineItems && n.lineItems.nodes) || [];
+  const lines = nodes.map((l) => ({
     sku: (l.sku || (l.variant && l.variant.sku) || '').trim() || null,
     title: String(l.name || (l.product && l.product.title) || '').slice(0, 200),
     productRef: l.product ? numericId(l.product.id) : null,
@@ -59,8 +69,23 @@ function mapOrder(n, shop) {
     qtyOrdered: l.quantity,
     unitPrice: pence(l.originalUnitPriceSet && l.originalUnitPriceSet.shopMoney.amount),
   }));
+  const lineIndex = new Map(nodes.map((l, i) => [l.id, i]));
+  const fstat = String(n.displayFulfillmentStatus || '').toUpperCase();
+  const fulfilled = FULFILLED.has(fstat) ? true : UNSENT.has(fstat) ? false : null;
+  const refunds = (n.refunds || []).map((r) => {
+    const items = ((r.refundLineItems && r.refundLineItems.nodes) || []).filter((x) => x.lineItem && lineIndex.has(x.lineItem.id));
+    return {
+      id: `shopify:${numericId(r.id)}`, at: Date.parse(r.processedAt || r.createdAt) || null,
+      amount: pence(r.totalRefundedSet && r.totalRefundedSet.shopMoney.amount),
+      kind: r.return ? 'return' : 'refund',
+      lines: items.length ? items.map((x) => ({ i: lineIndex.get(x.lineItem.id), qty: x.quantity, restocked: !!x.restocked || (x.restockType && x.restockType !== 'NO_RESTOCK') })) : null,
+    };
+  }).filter((r) => r.amount > 0);
+  const rets = ((n.returns && n.returns.nodes) || []).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const id = numericId(n.id);
   const store = shop ? shop.replace(/\.myshopify\.com$/, '') : null;
+  const total = pence(n.currentTotalPriceSet && n.currentTotalPriceSet.shopMoney.amount);
+  const refunded = pence(n.totalRefundedSet && n.totalRefundedSet.shopMoney.amount);
   return {
     key: `shopify:${id}`, platform: 'shopify', id, number: n.name,
     createdAt: Date.parse(n.createdAt), updatedAt: Date.parse(n.updatedAt || n.createdAt), status,
@@ -69,9 +94,10 @@ function mapOrder(n, shop) {
     discounts: pence(n.currentTotalDiscountsSet && n.currentTotalDiscountsSet.shopMoney.amount),
     shipping: pence(n.totalShippingPriceSet && n.totalShippingPriceSet.shopMoney.amount),
     tax: pence(n.totalTaxSet && n.totalTaxSet.shopMoney.amount),
-    total: pence(n.currentTotalPriceSet && n.currentTotalPriceSet.shopMoney.amount),
-    refunded: pence(n.totalRefundedSet && n.totalRefundedSet.shopMoney.amount),
-    fees, lines, test: !!n.test,
+    gross: status === 'cancelled' ? pence(n.totalPriceSet && n.totalPriceSet.shopMoney.amount) : total + refunded,
+    total: status === 'cancelled' ? 0 : total,
+    refunded, refunds, fulfilled, returnState: rets.length ? RETURN_STATE[String(rets[0].status).toUpperCase()] || null : null,
+    fees, lines, test: !!n.test,                       // Shopify keeps its processing fee even on a cancelled order
     url: store ? `https://admin.shopify.com/store/${store}/orders/${id}` : null,
   };
 }
@@ -119,7 +145,8 @@ class Shopify {
     const out = [];
     let after = null;
     for (let page = 0; page < 500; page++) {
-      const d = await this.gql(ORDERS_QUERY, { first: 100, after, q });
+      if (!this.scopes) await this.accessToken();
+      const d = await this.gql(ordersQuery(/\bread_returns\b/.test(this.scopes || '')), { first: 100, after, q });
       for (const n of d.orders.nodes) { const o = mapOrder(n, shop); if (!o.test) out.push(o); }
       if (!d.orders.pageInfo.hasNextPage) break;
       after = d.orders.pageInfo.endCursor;
@@ -148,4 +175,4 @@ class Shopify {
   }
 }
 
-module.exports = { Shopify, mapOrder, shopDomain, API_VERSION, ORDERS_QUERY };
+module.exports = { Shopify, mapOrder, shopDomain, API_VERSION, ORDERS_QUERY, ordersQuery };

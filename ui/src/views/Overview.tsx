@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from 'motion/react';
-import { ArrowRight, Info } from 'lucide-react';
+import { ArrowRight, Info, Undo2, Ban, Sparkles, PackageOpen } from 'lucide-react';
 import { useApp } from '@/lib/store';
 import { PLATFORM_IDS, type AppState, type Dashboard, type Day, type Platform } from '@/lib/api';
 import { ago, delta, gbp, gbp0, gbpK, niceMax, num } from '@/lib/format';
@@ -8,11 +8,12 @@ import { CALM, EXPO, IN_OUT } from '@/lib/utils';
 import { Count } from '@/components/ui/count';
 import { Delta } from '@/components/ui/delta';
 import { Land } from '@/components/ui/land';
+import { useSheen } from '@/components/ui/sheen';
 
 const pctTxt = (n: number) => `${Math.round(n)}%`;
 
 /* ------------------------------------------------------------------ buckets: days, weeks or months */
-interface Bucket { label: string; long: string; from: string; sales: Partial<Record<Platform, number>>; total: number; orders: number }
+interface Bucket { label: string; long: string; from: string; sales: Partial<Record<Platform, number>>; total: number; orders: number; refunds: number }
 function bucketise(days: Day[]): Bucket[] {
   const unit = days.length > 190 ? 'month' : days.length > 45 ? 'week' : 'day';
   const out: Bucket[] = [];
@@ -22,11 +23,11 @@ function bucketise(days: Day[]): Bucket[] {
     const key = unit === 'month' ? d.day.slice(0, 7) : unit === 'week' ? new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 86400e3).toISOString().slice(0, 10) : d.day;
     let b = out[out.length - 1];
     if (!b || b.from !== key) {
-      b = { from: key, label: unit === 'month' ? fmt(`${key}-15`, { month: 'short' }) : fmt(key, { day: 'numeric', month: 'short' }), long: unit === 'month' ? fmt(`${key}-15`, { month: 'long', year: 'numeric' }) : unit === 'week' ? `Week of ${fmt(key, { day: 'numeric', month: 'long' })}` : fmt(key, { weekday: 'long', day: 'numeric', month: 'long' }), sales: {}, total: 0, orders: 0 };
+      b = { from: key, label: unit === 'month' ? fmt(`${key}-15`, { month: 'short' }) : fmt(key, { day: 'numeric', month: 'short' }), long: unit === 'month' ? fmt(`${key}-15`, { month: 'long', year: 'numeric' }) : unit === 'week' ? `Week of ${fmt(key, { day: 'numeric', month: 'long' })}` : fmt(key, { weekday: 'long', day: 'numeric', month: 'long' }), sales: {}, total: 0, orders: 0, refunds: 0 };
       out.push(b);
     }
     for (const [p, v] of Object.entries(d.sales)) { b.sales[p as Platform] = (b.sales[p as Platform] || 0) + (v || 0); b.total += v || 0; }
-    b.orders += d.orders;
+    b.orders += d.orders; b.refunds += d.refunds || 0;
   }
   return out;
 }
@@ -91,22 +92,24 @@ function InfoDot({ text }: { text: string }) {
 }
 
 function Tile({ i, lead = false, label, tip, value, format, d, invertDelta, foot, onFoot, children }: {
-  i: number; lead?: boolean; label: string; tip: string; value: number; format: (n: number) => string; d: number | null; invertDelta?: boolean; foot: string; onFoot?: () => void; children: ReactNode;
+  i: number; lead?: boolean; label: string; tip: string; value: number; format: (n: number) => string; d: number | null; invertDelta?: boolean; foot: ReactNode; onFoot?: () => void; children: ReactNode;
 }) {
+  const sheen = useSheen<HTMLElement>();
+  // The entrance runs on the wrapper; the hover lift is CSS on the card, so leaving it never waits on the entrance delay.
   return (
-    <motion.article className={`${lead ? 'lead' : 'glass'} grid min-w-0 gap-3 px-5 pb-4 pt-[18px]`}
-      initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: CALM, delay: 0.2 + i * 0.08 }}
-      whileHover={{ y: -3, transition: { duration: 0.45, ease: CALM } }}>
-      <h2 className="muted flex items-center gap-1.5 text-[12.5px] font-semibold">{label} <InfoDot text={tip} /></h2>
-      <div className="flex items-end justify-between gap-3">
-        <div className="grid min-w-0 gap-2">
-          <p className="whitespace-nowrap text-[27px] font-semibold leading-[1.1] tracking-[-0.025em]"><Count value={value} format={format} duration={1.3} delay={0.4} /></p>
-          <p className="faint flex min-h-5 flex-wrap items-center gap-1.5 text-[12.5px]">{d == null ? <span>no earlier period to compare</span> : <><Delta v={d} invert={invertDelta} /><span>vs the period before</span></>}</p>
+    <motion.div className="min-w-0" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: CALM, delay: 0.2 + i * 0.08 }}>
+      <article {...sheen} className={`${lead ? 'lead' : 'glass'} sheen lift grid h-full min-w-0 gap-3 px-5 pb-4 pt-[18px]`}>
+        <h2 className="muted flex items-center gap-1.5 text-[12.5px] font-semibold">{label} <InfoDot text={tip} /></h2>
+        <div className="flex items-end justify-between gap-3">
+          <div className="grid min-w-0 gap-2">
+            <p className="whitespace-nowrap text-[27px] font-semibold leading-[1.1] tracking-[-0.025em]"><Count value={value} format={format} duration={1.3} delay={0.4} /></p>
+            <p className="faint flex min-h-5 flex-wrap items-center gap-1.5 text-[12.5px]">{d == null ? <span>no earlier period to compare</span> : <><Delta v={d} invert={invertDelta} /><span>vs the period before</span></>}</p>
+          </div>
+          <div className="flex h-11 w-[84px] flex-none items-end justify-end" aria-hidden="true">{children}</div>
         </div>
-        <div className="flex h-11 w-[84px] flex-none items-end justify-end" aria-hidden="true">{children}</div>
-      </div>
-      <button type="button" onClick={onFoot} disabled={!onFoot} className="muted inline-flex w-full items-center gap-1.5 border-t border-dashed border-[var(--line-2)] pt-2.5 text-left text-[12.5px] font-semibold underline decoration-[var(--line-2)] underline-offset-[3px] enabled:hover:decoration-current disabled:no-underline">{foot}</button>
-    </motion.article>
+        <button type="button" onClick={onFoot} disabled={!onFoot} className="muted inline-flex w-full items-center gap-1.5 border-t border-dashed border-[var(--line-2)] pt-2.5 text-left text-[12.5px] font-semibold underline decoration-[var(--line-2)] underline-offset-[3px] transition-[text-decoration-color] enabled:hover:decoration-current disabled:no-underline">{foot}</button>
+      </article>
+    </motion.div>
   );
 }
 
@@ -139,7 +142,7 @@ function Gauge({ value, label }: { value: number; label: string }) {
         <motion.circle r={4} cx={kx} cy={ky} fill="var(--accent)" />
       </svg>
       <div className="absolute inset-x-0 bottom-0 grid justify-items-center gap-0.5">
-        <motion.b className="text-[34px] font-semibold leading-none tracking-[-0.035em]">{txt}</motion.b>
+        {value < 0 ? <b className="text-[34px] font-semibold leading-none tracking-[-0.035em] text-[var(--down)]">{Math.round(value)}%</b> : <motion.b className="text-[34px] font-semibold leading-none tracking-[-0.035em]">{txt}</motion.b>}
         <small className="faint text-xs">{label}</small>
       </div>
     </div>
@@ -158,7 +161,8 @@ function SalesChart({ buckets, P }: { buckets: Bucket[]; P: AppState['platforms'
   const btns = useRef<(HTMLButtonElement | null)[]>([]);
   const { max, step } = niceMax(Math.max(0, ...buckets.map((b) => b.total)));
   const avg = buckets.length ? buckets.reduce((a, b) => a + b.total, 0) / buckets.length : 0;
-  const H = 240;
+  const maxRefund = Math.max(0, ...buckets.map((x) => x.refunds));
+  const H = 336;
   const b = buckets[Math.min(shown, last)];
   const fill = (v: number) => `${(1 - Math.min(1, v / max)) * 100}%`;
   const nearest = (x: number) => { const box = colsRef.current?.getBoundingClientRect(); if (!box?.width) return shown; return Math.max(0, Math.min(last, Math.floor(((x - box.left) / box.width) * n))); };
@@ -168,8 +172,8 @@ function SalesChart({ buckets, P }: { buckets: Bucket[]; P: AppState['platforms'
   };
   const every = Math.ceil(n / 12);
   const glide = { duration: 0.55, ease: EXPO };
-  const tipY = Math.max(-6, (H * (1 - Math.min(1, (b?.total ?? 0) / max))) - 132);
-  if (!buckets.length) return <div className="faint grid h-[268px] place-items-center text-[13px]">No sales in this period.</div>;
+  const tipY = Math.max(-6, (H * (1 - Math.min(1, (b?.total ?? 0) / max))) - (b?.refunds ? 176 : 132));
+  if (!buckets.some((x) => x.total > 0 || x.refunds > 0)) return <div className="faint grid h-[364px] place-items-center text-[13px]">No sales in this period yet.</div>;
   return (
     <div className="relative pb-7">
       <div className="relative" style={{ height: H }}>
@@ -196,11 +200,12 @@ function SalesChart({ buckets, P }: { buckets: Bucket[]; P: AppState['platforms'
             </span>
           </motion.div>
           {buckets.map((bk, i) => (
-            <button key={bk.from} ref={(el) => { btns.current[i] = el; }} type="button" tabIndex={i === pinned ? 0 : -1} aria-label={`${bk.long}: ${gbp(bk.total)}, ${bk.orders} orders`}
+            <button key={bk.from} ref={(el) => { btns.current[i] = el; }} type="button" tabIndex={i === pinned ? 0 : -1} aria-label={`${bk.long}: ${gbp(bk.total)} sold, ${bk.orders} orders${bk.refunds ? `, ${gbp(bk.refunds)} refunded` : ''}`}
               onFocus={() => setShown(i)} onBlur={() => setShown(pinned)} onKeyDown={onKey(i)} className="relative flex h-full justify-center rounded-[10px] focus-visible:outline-offset-[-2px]">
               <span className="relative h-full w-[min(28px,70%)] overflow-hidden rounded-full">
                 <motion.span className="bar absolute inset-0 rounded-full" initial={{ y: '100%' }} animate={{ y: fill(bk.total) }} transition={{ duration: 1, ease: EXPO, delay: 0.4 + Math.min(i, 40) * 0.025 }} />
               </span>
+              {bk.refunds > 0 && <motion.span className="absolute -bottom-[9px] h-[3px] w-[min(18px,50%)] rounded-full bg-[var(--down)]" initial={{ scaleX: 0, opacity: 0 }} animate={{ scaleX: 1, opacity: 0.4 + 0.6 * Math.min(1, bk.refunds / Math.max(1, maxRefund)) }} transition={{ duration: 0.6, ease: EXPO, delay: 0.9 + Math.min(i, 40) * 0.02 }} aria-hidden="true" />}
               {i % every === 0 && <span className={`absolute -bottom-[25px] whitespace-nowrap text-[11px] ${i === shown ? 'font-semibold' : 'faint'}`}>{bk.label}</span>}
             </button>
           ))}
@@ -212,7 +217,11 @@ function SalesChart({ buckets, P }: { buckets: Bucket[]; P: AppState['platforms'
                   {PLATFORM_IDS.filter((p) => b.sales[p]).map((p) => (
                     <div key={p} className="flex items-center justify-between gap-[18px]"><dt className="flex items-center gap-1.5 opacity-75"><i className="h-2 w-2 rounded-full" style={{ background: P[p].color }} />{P[p].label}</dt><dd className="m-0 font-semibold">{gbp(b.sales[p] ?? 0)}</dd></div>
                   ))}
-                  <div className="mt-1 flex justify-between gap-[18px] border-t border-current/15 pt-1.5"><dt className="opacity-75">Total · {b.orders} order{b.orders === 1 ? '' : 's'}</dt><dd className="m-0 font-semibold">{gbp(b.total)}</dd></div>
+                  <div className="mt-1 flex justify-between gap-[18px] border-t border-current/15 pt-1.5"><dt className="opacity-75">Sold · {b.orders} order{b.orders === 1 ? '' : 's'}</dt><dd className="m-0 font-semibold">{gbp(b.total)}</dd></div>
+                  {b.refunds > 0 && <>
+                    <div className="flex justify-between gap-[18px]"><dt className="opacity-75">Refunded</dt><dd className="m-0 font-semibold">−{gbp(b.refunds)}</dd></div>
+                    <div className="flex justify-between gap-[18px]"><dt className="opacity-75">Net</dt><dd className="m-0 font-semibold">{gbp(b.total - b.refunds)}</dd></div>
+                  </>}
                 </dl>
               </motion.div>
             </motion.div>
@@ -270,7 +279,7 @@ function Heatmap({ heat, rangeKey }: { heat: number[][]; rangeKey: string }) {
 
 /* ------------------------------------------------------------------ platform split */
 function Donut({ D, P }: { D: Dashboard; P: AppState['platforms'] }) {
-  const parts = PLATFORM_IDS.map((p) => ({ p, v: D.byPlatform[p]?.sales ?? 0, o: D.byPlatform[p]?.orders ?? 0, f: D.byPlatform[p]?.fees ?? 0 }));
+  const parts = PLATFORM_IDS.map((p) => ({ p, v: Math.max(0, D.byPlatform[p]?.sales ?? 0), o: D.byPlatform[p]?.orders ?? 0, f: D.byPlatform[p]?.fees ?? 0 }));
   const tot = parts.reduce((a, x) => a + x.v, 0);
   const [focus, setFocus] = useState(-1);
   let acc = 0;
@@ -317,6 +326,100 @@ function Donut({ D, P }: { D: Dashboard; P: AppState['platforms'] }) {
   );
 }
 
+/* ------------------------------------------------------------------ where the money goes: a bridge from what buyers paid to profit */
+function MoneyBridge({ T }: { T: Dashboard['total'] }) {
+  const steps = [
+    { k: 'Buyers paid', v: T.gross, kind: 'total' as const },
+    { k: 'Refunds', v: -T.refunds, kind: 'step' as const },
+    { k: 'Fees', v: -T.fees, kind: 'step' as const },
+    { k: 'Your postage', v: -T.postage, kind: 'step' as const },
+    { k: 'Cost of goods', v: -T.cogs, kind: 'step' as const },
+  ];
+  let level = 0;
+  const rows = steps.map((x) => { const from = x.kind === 'total' ? 0 : level, to = x.kind === 'total' ? x.v : level + x.v; level = to; return { ...x, from, to }; });
+  rows.push({ k: 'Profit', v: level, kind: 'total', from: 0, to: level });
+  const lo = Math.min(0, ...rows.map((r) => Math.min(r.from, r.to))), hi = Math.max(1, ...rows.map((r) => Math.max(r.from, r.to)));
+  const pos = (v: number) => ((v - lo) / (hi - lo)) * 100;
+  return (
+    <div className="grid gap-[7px]" role="table" aria-label="From what buyers paid to profit">
+      {rows.map((r, i) => {
+        const left = pos(Math.min(r.from, r.to)), width = Math.max(0.6, Math.abs(pos(r.to) - pos(r.from)));
+        const down = r.kind === 'step', last = i === rows.length - 1;
+        const color = last ? (r.v < 0 ? 'var(--down)' : 'var(--accent)') : r.k === 'Refunds' ? 'color-mix(in srgb, var(--down) 75%, transparent)' : down ? 'color-mix(in srgb, var(--ink) 30%, transparent)' : 'var(--ink)';
+        if (down && r.v === 0 && r.k === 'Refunds') return null;
+        return (
+          <div key={r.k} role="row" className={`grid grid-cols-[96px_minmax(0,1fr)_76px] items-center gap-3 text-[12.5px] ${last ? 'mt-1 border-t border-dashed border-[var(--line-2)] pt-2.5 font-semibold' : ''}`}>
+            <span role="rowheader" className={last ? '' : 'muted'}>{r.k}</span>
+            <span role="cell" className="well relative h-[9px] overflow-hidden rounded-full" aria-hidden="true">
+              <motion.i className="absolute inset-y-0 rounded-full" style={{ left: `${left}%`, width: `${width}%`, background: color, originX: down ? 1 : 0 }}
+                initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.9, ease: EXPO, delay: 0.5 + i * 0.12 }} />
+            </span>
+            <span role="cell" className={`text-right ${last && r.v < 0 ? 'text-[var(--down)]' : ''}`}>{down ? (r.v ? `−${gbp(-r.v)}` : '—') : gbp(r.v)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ refunds and returns */
+const KIND: Record<string, { icon: typeof Sparkles; color: string; label: string }> = {
+  sale: { icon: Sparkles, color: 'var(--accent)', label: 'Sale' },
+  refund: { icon: Undo2, color: 'var(--down)', label: 'Refund' },
+  return: { icon: PackageOpen, color: 'var(--warn)', label: 'Return' },
+  cancel: { icon: Ban, color: 'var(--faint)', label: 'Cancelled' },
+};
+export function FeedIcon({ kind = 'sale', platformColor }: { kind?: string; platformColor?: string }) {
+  const k = KIND[kind] ?? KIND.sale!;
+  const Icon = k.icon;
+  return (
+    <span className="relative grid h-8 w-8 flex-none place-items-center rounded-full" style={{ background: `color-mix(in srgb, ${k.color} 14%, transparent)`, color: k.color }} aria-label={k.label}>
+      <Icon size={14} strokeWidth={2.2} aria-hidden="true" />
+      {platformColor && <i className="absolute -bottom-px -right-px h-2.5 w-2.5 rounded-full shadow-[0_0_0_2px_var(--surface)]" style={{ background: platformColor }} aria-hidden="true" />}
+    </span>
+  );
+}
+function RefundsCard({ D, go }: { D: Dashboard; go: (v: 'orders') => void }) {
+  const T = D.total;
+  const rate = T.gross > 0 ? (T.refunds / T.gross) * 100 : 0;
+  const recent = D.byDay.slice(-21).map((d) => d.refunds || 0);
+  const max = Math.max(1, ...recent);
+  const list = D.recentRefunds ?? [];
+  const P = useApp().app?.platforms;
+  return (
+    <>
+      <header className="mb-3 flex min-h-8 items-center gap-2"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Refunds and returns <InfoDot text="Refunds are counted on the day they are made, so a refund today lowers today's figures. Items that come back are added back to your cost of goods." /></h2>
+        <button type="button" className="btn btn-ghost btn-sm ml-auto" onClick={() => go('orders')}>See orders <ArrowRight size={13} aria-hidden="true" /></button></header>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4">
+        <div className="grid gap-1">
+          <p className="text-[27px] font-semibold leading-[1.1] tracking-[-0.025em]">{T.refunds ? '−' : ''}<Count value={T.refunds} format={gbp} delay={0.4} /></p>
+          <p className="faint text-[12.5px]">{T.refundCount ? `${T.refundCount} refund${T.refundCount === 1 ? '' : 's'} · ${rate.toFixed(1)}% of what buyers paid` : 'No refunds in this period'}</p>
+        </div>
+        <span className="flex h-[38px] items-end gap-[3px]" aria-hidden="true">
+          {recent.map((v, i) => <motion.i key={i} className="block w-[5px] rounded-[2px]" style={{ background: v ? 'var(--down)' : 'var(--well)', height: `${v ? Math.max(14, (v / max) * 100) : 14}%`, originY: 1 }} initial={{ scaleY: 0 }} animate={{ scaleY: 1 }} transition={{ duration: 0.6, ease: EXPO, delay: 0.4 + i * 0.025 }} />)}
+        </span>
+      </div>
+      <dl className="mt-4 grid grid-cols-3 gap-2 text-[12.5px]">
+        {[['Units back', num(T.returnedUnits)], ['Open returns', num(T.openReturns)], ['Refund rate', `${rate.toFixed(1)}%`]].map(([k, v]) => (
+          <div key={k} className="well grid gap-0.5 rounded-[14px] px-3 py-2.5"><dt className="faint">{k}</dt><dd className="m-0 text-[15px] font-semibold">{v}</dd></div>
+        ))}
+      </dl>
+      <p className="faint mb-1 mt-4 text-[12px] font-semibold">Latest in this period</p>
+      {list.length ? (
+        <ul className="m-0 grid list-none p-0">
+          {list.slice(0, 5).map((f, i) => (
+            <motion.li key={f.key + f.at} className="flex items-center gap-3 border-t border-[var(--line)] py-2 first:border-t-0" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.45, ease: CALM, delay: 0.5 + i * 0.05 }}>
+              <FeedIcon kind="refund" platformColor={P?.[f.platform]?.color} />
+              <span className="min-w-0 flex-1"><b className="block truncate text-[13px] font-semibold">{f.title}</b><small className="faint block truncate text-[12px]">{f.full ? 'Full refund' : 'Part refund'}{f.kind === 'return' ? ', item returned' : ''} · {f.number}</small></span>
+              <span className="text-right"><b className="block text-[13px] font-semibold text-[var(--down)]">−{gbp(f.amount)}</b><small className="faint block whitespace-nowrap text-[11.5px]">{ago(f.at)}</small></span>
+            </motion.li>
+          ))}
+        </ul>
+      ) : <p className="faint py-6 text-center text-[13px]">No refunds in this period.</p>}
+    </>
+  );
+}
+
 /* ------------------------------------------------------------------ the page */
 export function Overview() {
   const { app, dash: D, go, range, newKeys } = useApp();
@@ -324,13 +427,14 @@ export function Overview() {
   if (!app || !D) return null;
   const P = app.platforms, T = D.total, prev = D.previous;
   const anyConnected = PLATFORM_IDS.some((p) => D.connections[p].configured || D.connections[p].imported > 0);
-  const recent = buckets.slice(-3).map((b) => b.total);
+  const recent = buckets.slice(-3).map((b) => b.total - b.refunds);
   const profitByDay = D.byDay.slice(-14).map((d) => d.profit);
   const ordersByDay = D.byDay.slice(-10).map((d) => d.orders);
   const margin = T.sales > 0 ? (T.profit / T.sales) * 100 : 0;
   const noPostage = !PLATFORM_IDS.some((p) => (app.settings.postage?.[p] ?? '') !== '');
   const whatnotEst = (D.byPlatform.whatnot?.orders ?? 0) > 0;
   const tiktokEst = D.connections.tiktok.imported > 0 && (D.byPlatform.tiktok?.orders ?? 0) > 0;
+  const unit = D.byDay.length > 190 ? 'months' : D.byDay.length > 45 ? 'weeks' : 'days';
   return (
     <div className="flex flex-col gap-4">
       {!anyConnected && (
@@ -340,31 +444,26 @@ export function Overview() {
         </Land>
       )}
       <section aria-label="Key figures" className="grid grid-cols-4 gap-4 max-[1180px]:grid-cols-2">
-        <Tile i={0} lead label="Sales" tip="What buyers paid and kept: order totals after refunds and cancellations, including postage they paid." value={T.sales} format={gbp} d={delta(T.sales, prev?.sales)} foot={T.orders ? `${gbp(Math.round(T.sales / T.orders))} average order` : 'No orders yet'} onFoot={() => go('orders')}>
+        <Tile i={0} lead label="Net sales" tip="What buyers paid for orders placed in this period (including postage they paid), less every refund made in this period." value={T.sales} format={gbp} d={delta(T.sales, prev?.sales)}
+          foot={T.refunds ? <>{gbp(T.gross)} paid · <span className="text-[var(--down)]">−{gbp(T.refunds)}</span> refunded</> : T.orders ? `${gbp(Math.round(T.gross / T.orders))} average order` : 'No orders yet'} onFoot={() => go('orders')}>
           <MiniBars values={recent.length ? recent : [0, 0, 0]} delay={0.45} />
         </Tile>
-        <Tile i={1} label="Profit" tip="Sales minus platform fees, your postage and your item costs." value={T.profit} format={gbp} d={delta(T.profit, prev?.profit)} foot={T.missingCost ? `${T.missingCost} units have no cost yet` : 'Every unit has a cost'} onFoot={T.missingCost ? () => go('products') : undefined}>
+        <Tile i={1} label="Profit" tip="Net sales minus platform fees, your postage and your item costs. Items that come back on a refund are added back." value={T.profit} format={gbp} d={delta(T.profit, prev?.profit)} foot={T.missingCost ? `${T.missingCost} units have no cost yet` : 'Every unit has a cost'} onFoot={T.missingCost ? () => go('products') : undefined}>
           <Spark values={profitByDay} delay={0.45} />
         </Tile>
-        <Tile i={2} label="Orders" tip="Orders that still count: not cancelled and not fully refunded." value={T.orders} format={num} d={delta(T.orders, prev?.orders)} foot={`${num(T.units)} units sold`} onFoot={() => go('orders')}>
+        <Tile i={2} label="Orders" tip="Orders placed in this period that were paid and not cancelled, whether refunded later or not." value={T.orders} format={num} d={delta(T.orders, prev?.orders)} foot={T.returnedUnits ? `${num(T.units)} units sold · ${num(T.returnedUnits)} back` : `${num(T.units)} units sold`} onFoot={() => go('orders')}>
           <Equaliser values={ordersByDay.length ? ordersByDay : [0]} delay={0.45} />
         </Tile>
-        <Tile i={3} label="Fees" tip="Platform and payment fees, including on refunded orders (platforms keep them)." value={T.fees} format={gbp} d={delta(T.fees, prev?.fees)} invertDelta foot={T.sales ? `${((T.fees / T.sales) * 100).toFixed(1)}% of sales` : '—'}>
-          <MiniRing share={T.sales ? T.fees / T.sales : 0} delay={0.45} />
+        <Tile i={3} label="Fees" tip="Platform and payment fees on orders placed in this period. Platforms keep most fees when you refund." value={T.fees} format={gbp} d={delta(T.fees, prev?.fees)} invertDelta foot={T.gross ? `${((T.fees / T.gross) * 100).toFixed(1)}% of what buyers paid` : '—'}>
+          <MiniRing share={T.gross ? T.fees / T.gross : 0} delay={0.45} />
         </Tile>
       </section>
 
       <div className="grid grid-cols-12 gap-4">
         <Land i={1} className="glass col-span-4 flex flex-col p-5 max-[1180px]:col-span-12" label="Margin">
-          <header className="mb-2 flex min-h-8 items-center"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Profit margin <InfoDot text="Profit as a share of sales in this period." /></h2></header>
-          <Gauge value={margin} label="of every pound you sell" />
-          <div className="mt-4 grid gap-1.5 text-[13px]">
-            <div className="flex justify-between"><span className="muted">Sales</span><b>{gbp(T.sales)}</b></div>
-            <div className="flex justify-between"><span className="muted">Fees</span><span>−{gbp(T.fees)}</span></div>
-            <div className="flex justify-between"><span className="muted">Your postage</span><span>−{gbp(T.postage)}</span></div>
-            <div className="flex justify-between"><span className="muted">Cost of goods</span><span>−{gbp(T.cogs)}</span></div>
-            <div className="mt-1 flex justify-between border-t border-dashed border-[var(--line-2)] pt-2 text-[15px] font-semibold"><span>Profit</span><span className={T.profit < 0 ? 'text-[var(--down)]' : ''}>{gbp(T.profit)}</span></div>
-          </div>
+          <header className="mb-2 flex min-h-8 items-center"><h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Profit margin <InfoDot text="Profit as a share of net sales in this period, and how each cost takes its part." /></h2></header>
+          <Gauge value={T.sales > 0 ? margin : 0} label={T.sales > 0 ? 'of every pound you keep' : 'no net sales yet'} />
+          <div className="mt-5"><MoneyBridge T={T} /></div>
           {(T.missingCost > 0 || noPostage || T.feesPending > 0 || whatnotEst || tiktokEst) && (
             <ul className="mt-4 grid list-none gap-1.5 p-0 text-[12.5px]">
               {T.missingCost > 0 && <li className="flex items-center gap-2"><i className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--warn)]" /><span className="muted flex-1">{T.missingCost} units sold have no cost, so profit reads high.</span><button type="button" className="btn btn-sm" onClick={() => go('products')}>Add costs</button></li>}
@@ -376,8 +475,9 @@ export function Overview() {
         </Land>
         <Land i={2} className="glass col-span-8 p-5 max-[1180px]:col-span-12" label="Sales over time">
           <header className="mb-3.5 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Sales over time <InfoDot text="Hover or use the arrow keys to read each period. Long ranges are grouped by week or month." /></h2>
-            <span className="faint text-[12.5px]">{gbp(T.sales)} across {buckets.length} {D.byDay.length > 190 ? 'months' : D.byDay.length > 45 ? 'weeks' : 'days'}</span>
+            <h2 className="flex items-center gap-1.5 text-[15px] font-semibold">Sales over time <InfoDot text="What buyers paid each period. A red mark under a period means refunds were made then. Hover or use the arrow keys to read each one." /></h2>
+            <span className="faint text-[12.5px]">{gbp(T.gross)} paid across {buckets.length} {unit}</span>
+            {T.refunds > 0 && <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-[var(--muted)]"><i className="h-[3px] w-3 rounded-full bg-[var(--down)]" aria-hidden="true" />refunds</span>}
           </header>
           <SalesChart buckets={buckets} P={P} />
         </Land>
@@ -386,7 +486,7 @@ export function Overview() {
         <Land i={4} className="glass col-span-5 p-5 max-[1180px]:col-span-12" label="By platform"><Donut D={D} P={P} /></Land>
 
         <Land i={5} className="glass col-span-7 overflow-hidden max-[1180px]:col-span-12" label="Top products">
-          <header className="flex items-center gap-2 px-5 pb-3 pt-5"><h2 className="text-[15px] font-semibold">Top products</h2><span className="faint text-[12.5px]">by revenue</span></header>
+          <header className="flex items-center gap-2 px-5 pb-3 pt-5"><h2 className="text-[15px] font-semibold">Top products</h2><span className="faint text-[12.5px]">by revenue kept</span></header>
           {D.topProducts.length ? (
             <table className="w-full border-collapse text-[13.5px]">
               <thead><tr className="faint text-left text-xs"><th className="py-2 pl-5 pr-3 font-semibold">Product</th><th className="px-3 py-2 font-semibold">Sold on</th><th className="px-3 py-2 text-right font-semibold">Units</th><th className="py-2 pl-3 pr-5 text-right font-semibold">Revenue</th></tr></thead>
@@ -395,7 +495,7 @@ export function Overview() {
                   <motion.tr key={t.key} className="row border-t border-[var(--line)]" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: CALM, delay: 0.35 + i * 0.04 }}>
                     <td className="max-w-0 py-2.5 pl-5 pr-3"><b className="block truncate font-semibold">{t.name}</b>{t.sku && <small className="faint font-mono text-[11.5px]">{t.sku}</small>}</td>
                     <td className="px-3 py-2.5"><span className="flex gap-1">{t.platforms.map((p) => <i key={p} title={P[p].label} className="h-2.5 w-2.5 rounded-full" style={{ background: P[p].color }} />)}</span></td>
-                    <td className="px-3 py-2.5 text-right">{t.units}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right">{t.units}{t.returned ? <small className="ml-1.5 text-[11.5px] text-[var(--down)]" title={`${t.returned} refunded`}>−{t.returned}</small> : null}</td>
                     <td className="py-2.5 pl-3 pr-5 text-right font-semibold">{gbp(t.revenue)}</td>
                   </motion.tr>
                 ))}
@@ -403,22 +503,24 @@ export function Overview() {
             </table>
           ) : <p className="faint px-5 pb-6 text-[13px]">No sales in this period.</p>}
         </Land>
-        <Land i={6} className="glass col-span-5 flex flex-col p-5 max-[1180px]:col-span-12" label="Live sales">
-          <header className="mb-2 flex items-center gap-2"><h2 className="text-[15px] font-semibold">Live sales</h2><span className="faint text-[12.5px]">checked every minute</span></header>
-          <ul className="scroll m-0 grid max-h-[330px] list-none overflow-y-auto p-0">
-            {D.feed.slice(0, 10).map((f) => (
-              <motion.li key={f.key + f.t} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 border-t border-[var(--line)] py-2.5 first:border-t-0"
+        <Land i={6} className="glass col-span-5 flex flex-col p-5 max-[1180px]:col-span-12" label="Refunds and returns"><RefundsCard D={D} go={go} /></Land>
+
+        <Land i={7} className="glass col-span-12 flex flex-col p-5" label="Live activity">
+          <header className="mb-2 flex items-center gap-2"><h2 className="text-[15px] font-semibold">Live activity</h2><span className="faint text-[12.5px]">sales, refunds, returns and cancellations, checked every minute</span></header>
+          <ul className="scroll m-0 grid max-h-[300px] list-none grid-cols-2 gap-x-8 overflow-y-auto p-0 max-[1180px]:grid-cols-1">
+            {D.feed.slice(0, 12).map((f) => (
+              <motion.li key={f.key + f.t} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 border-t border-[var(--line)] py-2.5"
                 initial={newKeys.has(f.key) ? { backgroundColor: 'var(--accent-soft)' } : false} animate={{ backgroundColor: 'rgba(0,0,0,0)' }} transition={{ duration: 3 }}>
-                <i className="h-2 w-2 rounded-full" style={{ background: P[f.platform]?.color }} />
-                <span className="min-w-0"><b className="block text-[14px]">{gbp(f.total)}</b><small className="faint block truncate text-[12px]">{f.body}</small></span>
+                <FeedIcon kind={f.kind} platformColor={P[f.platform]?.color} />
+                <span className="min-w-0"><b className="block text-[14px]">{f.kind && f.kind !== 'sale' ? f.title.split(' · ')[0] : gbp(f.total)}{f.kind === 'refund' ? <span className="ml-1.5 text-[var(--down)]">−{gbp(f.total)}</span> : null}</b><small className="faint block truncate text-[12px]">{f.body}</small></span>
                 <small className="faint text-right text-[12px]">{ago(f.t)}<br />{P[f.platform]?.label}</small>
               </motion.li>
             ))}
-            {!D.feed.length && <li className="faint py-8 text-center text-[13px]">New sales appear here within a minute, with a chime and a notification.</li>}
+            {!D.feed.length && <li className="faint col-span-2 py-8 text-center text-[13px]">New sales and refunds appear here within a minute, with a chime and a notification.</li>}
           </ul>
         </Land>
       </div>
-      <p className="faint px-1 text-[12px]">All figures in pounds, UK time. {gbp0(T.refunded)} refunded in this period.</p>
+      <p className="faint px-1 text-[12px]">All figures in pounds, UK time. Sales count on the day the order was placed; refunds on the day they were made.</p>
     </div>
   );
 }

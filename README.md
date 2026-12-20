@@ -92,13 +92,27 @@ if yours differ (a VAT number, a promotion, a sales tier). Your Whatnot statemen
 
 ## What the numbers mean
 
-- **Sales:** what buyers paid and kept, after refunds and cancellations. It includes postage they paid.
-- **Fees:** platform and payment fees. Shopify keeps its fee when you refund, so refunded orders still count
-  their fee. eBay fees are the order's marketplace fees as eBay reports them.
+- **Net sales:** what buyers paid for orders placed in the period (including postage they paid), less every
+  refund made in the period. A sale counts on the day it was placed; a refund on the day it was made, so a
+  refund today lowers today's figures, not the day the order came in.
+- **Orders:** paid orders placed in the period, refunded later or not. A cancelled order is not a sale and
+  counts nowhere (Shopify still keeps its payment fee on it, so that fee is counted).
+- **Refunds and returns:** read from each platform with their own dates. Shopify: every refund, which items,
+  and whether they were restocked; returns in progress too if the app has the read_returns scope. eBay:
+  refunds on the whole order and on single items. TikTok: returns and refunds (needs the Return & Refund
+  permission; finance settlements stay the final word on amounts); the CSV export has no refund date, so a
+  refund is dated at delivery. Whatnot's API reports cancellations but not refunds.
+- **Fees:** platform and payment fees on orders placed in the period. Platforms keep most fees when you
+  refund. eBay credits its fees on a cancellation. eBay fees are the order's marketplace fees as eBay reports them.
 - **eBay sale price:** items − discounts + postage the buyer paid. Taxes and buyer fees that eBay collects
   and keeps are left out.
-- **Profit:** sales − fees − your postage cost per order (set in Settings) − item costs (set in Products).
-  If some units have no cost entered yet, the app says so.
+- **Profit:** net sales − fees − your postage cost per order (set in Settings) − item costs (set in Products).
+  An item that comes back on a refund has its cost added back; postage is only saved when an order was
+  refunded before it was sent. If some units have no cost entered yet, the app says so.
+- **Alerts:** a new sale, a refund, a return request and a cancellation each alert once (desktop, sound,
+  Telegram, Discord). Refund alerts can be turned off in Settings; they still appear in Live activity.
+- **Keyboard:** Ctrl+K opens the command menu; 1–4 and , switch screens; / searches orders; R syncs; T
+  switches the theme.
 - **Days:** UK time (Europe/London), including the clock changes.
 
 ## Security

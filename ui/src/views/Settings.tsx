@@ -50,10 +50,11 @@ export function SettingsView() {
       <Section i={1} title="Your postage per order" sub="What sending one order costs you, taken off profit. Leave blank if the buyer's postage covers it.">
         <div className="grid grid-cols-4 gap-3 max-[700px]:grid-cols-2">{PLATFORM_IDS.map((p) => <Postage key={p} p={p} />)}</div>
       </Section>
-      <Section i={2} title="New sale alerts" sub="Sent once per new order, within a minute of it arriving.">
+      <Section i={2} title="Alerts" sub="Sent once per change, within a minute of it happening.">
         <div className="grid gap-4">
           <Row title="Desktop notification" desc="A Windows notification, even when the window is closed to the tray."><Switch label="Desktop notification" on={a.desktop !== false} onChange={(v) => setAlert({ desktop: v })} /></Row>
-          <Row title="Sound" desc="A short chime with each new sale."><Switch label="Sound" on={a.sound !== false} onChange={(v) => setAlert({ sound: v })} /></Row>
+          <Row title="Sound" desc="A rising chime for a sale, a softer falling one for a refund."><Switch label="Sound" on={a.sound !== false} onChange={(v) => setAlert({ sound: v })} /></Row>
+          <Row title="Refunds, returns and cancellations" desc="Alert for these too, on this PC and your phone. They always appear in Live activity and update every figure."><Switch label="Refund alerts" on={a.refunds !== false} onChange={(v) => setAlert({ refunds: v })} /></Row>
           <div className="grid gap-3 border-t border-[var(--line)] pt-4">
             <Row title="Telegram" desc="Message @BotFather to make a bot, paste its token, then send your bot a message and paste your chat id (from @userinfobot)."><Switch label="Telegram alerts" on={a.telegram.enabled} onChange={(v) => setAlert({ telegram: { enabled: v } })} /></Row>
             <div className="grid gap-3 sm:grid-cols-2">

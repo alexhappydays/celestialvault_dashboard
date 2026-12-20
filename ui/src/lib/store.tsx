@@ -2,23 +2,27 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { invoke, errText, type AppState, type Dashboard, type RangeName } from './api';
 
 export type View = 'overview' | 'orders' | 'products' | 'connections' | 'settings';
-interface Toast { id: number; text: string; tone: 'ok' | 'err' | 'sale' }
+interface Toast { id: number; text: string; tone: 'ok' | 'err' | 'sale' | 'refund' }
 interface Ctx {
   app: AppState | null; dash: Dashboard | null; range: RangeName; view: View; theme: 'dark' | 'light'; toasts: Toast[]; newKeys: Set<string>; syncing: boolean;
   setRange(r: RangeName): void; go(v: View): void; setTheme(t: 'dark' | 'light'): void;
   toast(text: string, tone?: Toast['tone']): void; reload(): Promise<void>;
   call<T = unknown>(ch: string, arg?: unknown, opts?: { quiet?: boolean }): Promise<T>;
   syncNow(): Promise<void>; dataTick: number;
+  unread: number; markSeen(): void;
+  orderQuery: string; setOrderQuery(q: string): void;
+  palette: boolean; setPalette(v: boolean): void;
 }
 const C = createContext<Ctx | null>(null);
 export const useApp = () => { const c = useContext(C); if (!c) throw new Error('outside AppProvider'); return c; };
 
-/** A short two-note chime (WebAudio), only for a real new sale. */
-function chime() {
+/** A short two-note chime (WebAudio): rising for a new sale, a softer falling pair for a refund. */
+function chime(kind: 'sale' | 'refund' = 'sale') {
   try {
     const ac = new AudioContext();
     const t = ac.currentTime;
-    for (const [f, d] of [[880, 0], [1318.5, 0.12]] as const) {
+    const notes = kind === 'sale' ? ([[880, 0], [1318.5, 0.12]] as const) : ([[659.3, 0], [493.9, 0.14]] as const);
+    for (const [f, d] of notes) {
       const o = ac.createOscillator(), g = ac.createGain();
       o.type = 'sine'; o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.18, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.9);
@@ -39,6 +43,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [dataTick, setDataTick] = useState(0);
   const rangeRef = useRef(range); rangeRef.current = range;
+  const [seenAt, setSeenAt] = useState<number>(() => { try { return Number(localStorage.getItem('cv.feedSeen')) || 0; } catch { return 0; } });
+  const [orderQuery, setOrderQuery] = useState('');
+  const [palette, setPalette] = useState(false);
 
   const toast = useCallback((text: string, tone: Toast['tone'] = 'ok') => {
     const id = Date.now() + Math.random();
@@ -62,11 +69,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => window.cv.on(({ type, data }) => {
     if (type === 'data') { loadDash(); setDataTick((n) => n + 1); }
     if (type === 'sync') { setApp((a) => (a ? { ...a, connections: data as AppState['connections'] } : a)); setSyncing(Object.values(data as AppState['connections']).some((c) => c.running)); }
-    if (type === 'sale') {
-      const s = data as { key: string; title: string; body: string };
+    if (type === 'sale' || type === 'order-event') {
+      const s = data as { key: string; kind?: string; title: string; body: string; quiet?: boolean };
       setNewKeys((k) => new Set(k).add(s.key));
-      toast(`${s.title}\n${s.body}`, 'sale');
-      setApp((a) => { if (a?.settings.alerts.sound !== false) chime(); return a; });
+      if (!s.quiet) {
+        toast(`${s.title}\n${s.body}`, type === 'sale' ? 'sale' : 'refund');
+        setApp((a) => { if (a?.settings.alerts.sound !== false) chime(type === 'sale' ? 'sale' : 'refund'); return a; });
+      }
       loadDash();
     }
   }), [loadDash, toast]);
@@ -79,7 +88,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try { await invoke('sync:now', {}); toast('Synced'); } catch (e) { toast(errText(e), 'err'); } finally { setSyncing(false); }
   }, [toast]);
 
-  const value = useMemo<Ctx>(() => ({ app, dash, range, view, theme, toasts, newKeys, syncing, setRange: setRangeState, go: setView, setTheme, toast, reload, call, syncNow, dataTick }),
-    [app, dash, range, view, theme, toasts, newKeys, syncing, setTheme, toast, reload, call, syncNow, dataTick]);
+  const unread = (dash?.feed ?? []).filter((f) => f.t > seenAt).length;
+  const markSeen = useCallback(() => { const t = Date.now(); setSeenAt(t); try { localStorage.setItem('cv.feedSeen', String(t)); } catch { /* storage off */ } }, []);
+  const value = useMemo<Ctx>(() => ({ app, dash, range, view, theme, toasts, newKeys, syncing, setRange: setRangeState, go: setView, setTheme, toast, reload, call, syncNow, dataTick, unread, markSeen, orderQuery, setOrderQuery, palette, setPalette }),
+    [app, dash, range, view, theme, toasts, newKeys, syncing, setTheme, toast, reload, call, syncNow, dataTick, unread, markSeen, orderQuery, palette]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }

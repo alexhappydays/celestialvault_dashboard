@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, Moon, Plug, RefreshCw, Settings as Cog, Sun, Check, TriangleAlert, Sparkles } from 'lucide-react';
+import { Bell, Command, Moon, Plug, RefreshCw, Settings as Cog, Sun, Check, TriangleAlert, Sparkles, Undo2 } from 'lucide-react';
 import { useApp, type View } from '@/lib/store';
 import { PLATFORM_IDS, type RangeName } from '@/lib/api';
 import { ago, gbp } from '@/lib/format';
@@ -9,7 +9,8 @@ import { PillTabs } from '@/components/ui/pill-tabs';
 import { RiseTitle } from '@/components/ui/rise-title';
 import { Segmented } from '@/components/ui/segmented';
 import { VaultMark } from '@/components/vault-mark';
-import { Overview } from '@/views/Overview';
+import { Overview, FeedIcon } from '@/views/Overview';
+import { Palette } from '@/components/palette';
 import { Orders } from '@/views/Orders';
 import { Products } from '@/views/Products';
 import { Connections } from '@/views/Connections';
@@ -22,10 +23,26 @@ export const RANGES: { id: RangeName; label: string }[] = [
 ];
 
 export function App() {
-  const { app, dash, view, go, theme, setTheme, syncing, syncNow, toasts, range, setRange, dataTick } = useApp();
+  const { app, dash, view, go, theme, setTheme, syncing, syncNow, toasts, range, setRange, dataTick, unread, markSeen, palette, setPalette } = useApp();
   const [bell, setBell] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); setBell(false); }, [view]);
+  useEffect(() => { if (bell) markSeen(); }, [bell, markSeen, dash?.feed.length]);
+  /* Keyboard: Ctrl/Cmd+K opens the command menu anywhere; single keys work outside text boxes. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(!palette); return; }
+      const t = e.target as HTMLElement;
+      if (palette || e.ctrlKey || e.metaKey || e.altKey || t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      const views: Record<string, View> = { '1': 'overview', '2': 'orders', '3': 'products', '4': 'connections', ',': 'settings' };
+      if (views[e.key]) { e.preventDefault(); go(views[e.key]!); }
+      else if (e.key === '/') { e.preventDefault(); go('orders'); setTimeout(() => document.querySelector<HTMLInputElement>('[data-search]')?.focus(), 60); }
+      else if (e.key.toLowerCase() === 'r' && !syncing) { e.preventDefault(); syncNow(); }
+      else if (e.key.toLowerCase() === 't') { e.preventDefault(); setTheme(theme === 'dark' ? 'light' : 'dark'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [palette, setPalette, go, syncing, syncNow, theme, setTheme]);
   useEffect(() => {
     if (!bell) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setBell(false); };
@@ -40,11 +57,12 @@ export function App() {
   const errors = PLATFORM_IDS.filter((p) => conns[p].error);
   void dataTick;
   const dock = [
-    { id: 'sync', label: syncing ? 'Syncing…' : 'Sync now', icon: RefreshCw, onClick: () => { if (!syncing) syncNow(); }, spin: syncing },
-    { id: 'bell', label: 'Live sales', icon: Bell, onClick: () => setBell((b) => !b), expanded: bell },
-    { id: 'theme', label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? Sun : Moon, onClick: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
-    { id: 'connections', label: 'Connections', icon: Plug, onClick: () => go('connections'), current: view === 'connections' },
-    { id: 'settings', label: 'Settings', icon: Cog, onClick: () => go('settings'), current: view === 'settings' },
+    { id: 'palette', label: 'Command menu', keys: 'Ctrl K', icon: Command, onClick: () => setPalette(true) },
+    { id: 'sync', label: syncing ? 'Syncing…' : 'Sync now', keys: 'R', icon: RefreshCw, onClick: () => { if (!syncing) syncNow(); }, spin: syncing },
+    { id: 'bell', label: unread ? `Live activity · ${unread} new` : 'Live activity', icon: Bell, onClick: () => setBell((b) => !b), expanded: bell },
+    { id: 'theme', label: theme === 'dark' ? 'Light theme' : 'Dark theme', keys: 'T', icon: theme === 'dark' ? Sun : Moon, onClick: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
+    { id: 'connections', label: 'Connections', keys: '4', icon: Plug, onClick: () => go('connections'), current: view === 'connections' },
+    { id: 'settings', label: 'Settings', keys: ',', icon: Cog, onClick: () => go('settings'), current: view === 'settings' },
   ];
   return (
     <div className="relative isolate flex h-full w-full overflow-hidden">
@@ -56,30 +74,30 @@ export function App() {
           initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, ease: EXPO, delay: 0.1 }}>
           {dock.map((b) => (
             <div key={b.id} className="contents">
-              {b.id === 'connections' && <span className="mx-2.5 my-1 h-px bg-white/15" aria-hidden="true" />}
+              {(b.id === 'connections' || b.id === 'sync') && <span className="mx-2.5 my-1 h-px bg-white/15" aria-hidden="true" />}
               <button type="button" onClick={b.onClick} aria-label={b.label} aria-current={b.current ? 'page' : undefined} aria-expanded={b.id === 'bell' ? b.expanded : undefined} className="dock-btn">
                 <motion.span key={b.id === 'theme' ? theme : b.id} className="inline-flex" initial={b.id === 'theme' ? { opacity: 0, scale: 0.8, rotate: -40 } : false} animate={{ opacity: 1, scale: 1, rotate: 0 }} transition={{ duration: 0.45, ease: CALM }}>
                   <b.icon size={18} aria-hidden="true" className={b.spin ? 'spin' : ''} />
                 </motion.span>
-                {b.id === 'bell' && (dash?.feed.length ?? 0) > 0 && <span className="absolute right-[11px] top-[10px] h-2 w-2 rounded-full bg-[var(--accent)] shadow-[0_0_0_2px_var(--bg)]" aria-hidden="true" />}
-                <span className="tipr">{b.label}</span>
+                <AnimatePresence>{b.id === 'bell' && unread > 0 && <motion.span key="n" className="absolute right-[5px] top-[5px] grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold leading-none text-[#1d1612] shadow-[0_0_0_2px_var(--bg)]" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={{ duration: 0.35, ease: CALM }} aria-hidden="true">{unread > 9 ? '9+' : unread}</motion.span>}</AnimatePresence>
+                <span className="tipr">{b.label}{'keys' in b && b.keys ? <kbd>{b.keys}</kbd> : null}</span>
               </button>
             </div>
           ))}
           <AnimatePresence>
             {bell && (
               <div className="absolute left-[calc(100%+14px)] top-1/2 w-[360px] -translate-y-1/2">
-                <motion.div role="dialog" aria-label="Live sales" className="float overflow-hidden rounded-[22px] text-[var(--ink)]" initial={{ opacity: 0, scale: 0.95, x: -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15 } }} transition={{ duration: 0.35, ease: CALM }}>
-                  <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3.5"><b className="text-sm font-bold">Live sales</b><small className="faint text-xs">{lastSync ? `checked ${ago(lastSync)}` : 'nothing connected'}</small></div>
+                <motion.div role="dialog" aria-label="Live activity" className="float overflow-hidden rounded-[22px] text-[var(--ink)]" initial={{ opacity: 0, scale: 0.95, x: -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15 } }} transition={{ duration: 0.35, ease: CALM }}>
+                  <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3.5"><b className="text-sm font-bold">Live activity</b><small className="faint text-xs">{lastSync ? `checked ${ago(lastSync)}` : 'nothing connected'}</small></div>
                   <ul className="scroll m-0 max-h-[380px] list-none overflow-y-auto p-0">
                     {(dash?.feed ?? []).slice(0, 12).map((f) => (
-                      <li key={f.key + f.t} className="flex gap-3 border-b border-[var(--line)] px-4 py-3 last:border-b-0">
-                        <span className="mt-1.5 h-2 w-2 flex-none rounded-full" style={{ background: app.platforms[f.platform]?.color }} aria-hidden="true" />
-                        <span className="min-w-0 flex-1"><b className="block text-[13.5px]">{gbp(f.total)} <span className="faint font-medium">· {app.platforms[f.platform]?.label}</span></b><small className="faint block truncate text-xs">{f.body}</small></span>
+                      <li key={f.key + f.t} className="flex items-center gap-3 border-b border-[var(--line)] px-4 py-3 last:border-b-0">
+                        <FeedIcon kind={f.kind} platformColor={app.platforms[f.platform]?.color} />
+                        <span className="min-w-0 flex-1"><b className="block text-[13.5px]">{f.kind === 'refund' ? <span className="text-[var(--down)]">−{gbp(f.total)}</span> : f.kind === 'return' ? 'Return requested' : f.kind === 'cancel' ? 'Cancelled' : gbp(f.total)} <span className="faint font-medium">· {app.platforms[f.platform]?.label}</span></b><small className="faint block truncate text-xs">{f.body}</small></span>
                         <small className="faint whitespace-nowrap text-xs">{ago(f.t)}</small>
                       </li>
                     ))}
-                    {!dash?.feed.length && <li className="faint px-4 py-8 text-center text-[13px]">New sales appear here within a minute, with a chime and a notification.</li>}
+                    {!dash?.feed.length && <li className="faint px-4 py-8 text-center text-[13px]">New sales and refunds appear here within a minute, with a chime and a notification.</li>}
                   </ul>
                 </motion.div>
               </div>
@@ -115,9 +133,9 @@ export function App() {
                 <Segmented<RangeName> label="Date range" items={RANGES} value={range} onChange={setRange} />
               </motion.div>
             )}
-            <div className={`ml-auto inline-flex h-[34px] items-center gap-2 rounded-full pl-3 pr-[13px] text-[13px] font-semibold ${errors.length ? 'bg-[var(--down-soft)] text-[var(--down)]' : 'glass'}`}>
+            <div className={`ml-auto inline-flex h-[34px] items-center gap-2 rounded-full pl-3 pr-[13px] text-[13px] font-semibold ${errors.length ? 'bg-[var(--down-soft)] text-[var(--down)]' : 'glass'} ${syncing && !errors.length ? 'scan' : ''}`}>
               {errors.length ? <TriangleAlert size={15} aria-hidden="true" /> : <span className={`relative h-[7px] w-[7px] rounded-full ${live.length ? 'ping bg-[var(--up)] text-[var(--up)]' : 'bg-[var(--faint)]'}`} aria-hidden="true" />}
-              {errors.length ? `${errors.map((p) => app.platforms[p].label).join(', ')} needs attention` : live.length ? <>Live <span className="faint font-medium">· checked {ago(lastSync)}</span></> : <span className="muted">Connect a platform to go live</span>}
+              {errors.length ? `${errors.map((p) => app.platforms[p].label).join(', ')} needs attention` : syncing ? <>Syncing <span className="faint font-medium">· reading orders, refunds and returns</span></> : live.length ? <>Live <span className="faint font-medium">· checked {ago(lastSync)}</span></> : <span className="muted">Connect a platform to go live</span>}
             </div>
           </div>
           <AnimatePresence mode="wait" initial={false}>
@@ -132,14 +150,16 @@ export function App() {
         </main>
       </div>
 
+      <Palette />
+
       {/* toasts */}
       <div className="pointer-events-none fixed inset-x-3 bottom-[18px] z-[90] grid justify-items-center gap-2" role="status" aria-live="polite">
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div key={t.id} layout className={`pointer-events-auto flex max-w-[420px] items-start gap-2.5 rounded-[20px] py-2.5 pl-2.5 pr-4 text-[13.5px] font-semibold whitespace-pre-line shadow-[var(--shadow-pop)] ${t.tone === 'err' ? 'float text-[var(--ink)]' : 'bg-[var(--pill)] text-[var(--on-pill)]'}`}
               initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.2 } }} transition={{ duration: 0.45, ease: CALM }}>
-              <span className={`grid h-[26px] w-[26px] flex-none place-items-center rounded-full ${t.tone === 'err' ? 'bg-[var(--down-soft)] text-[var(--down)]' : 'bg-[var(--accent)] text-[#1d1612]'}`}>
-                {t.tone === 'err' ? <TriangleAlert size={14} aria-hidden="true" /> : t.tone === 'sale' ? <Sparkles size={14} aria-hidden="true" /> : <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
+              <span className={`grid h-[26px] w-[26px] flex-none place-items-center rounded-full ${t.tone === 'err' ? 'bg-[var(--down-soft)] text-[var(--down)]' : t.tone === 'refund' ? 'bg-[var(--down)] text-[#1d1612]' : 'bg-[var(--accent)] text-[#1d1612]'}`}>
+                {t.tone === 'err' ? <TriangleAlert size={14} aria-hidden="true" /> : t.tone === 'sale' ? <Sparkles size={14} aria-hidden="true" /> : t.tone === 'refund' ? <Undo2 size={14} aria-hidden="true" /> : <Check size={14} strokeWidth={2.4} aria-hidden="true" />}
               </span>
               <span className="pt-[3px]">{t.text}</span>
             </motion.div>

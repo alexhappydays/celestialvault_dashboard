@@ -47,7 +47,9 @@ function mapOrder(o, items = [], rates) {
     key: `whatnot:${id}`, platform: 'whatnot', id, number: id,
     createdAt: Date.parse(o.created_at || o.updated_at || 0) || 0, updatedAt: Date.parse(o.updated_at || o.created_at || 0) || 0,
     status, currency: (a.total && a.total.currency) || 'GBP', itemsGross: subtotal, discounts: discount, shipping, tax: 0,
-    total, refunded: 0, fees: status === 'cancelled' ? 0 : estimateFees({ subtotal: subtotal - discount, total: pence((a.total && a.total.amount) || 0) }, rates), feesEstimated: true,
+    gross, total, refunded: 0, refunds: [], returnState: null,
+    fulfilled: o.status === 'completed' ? true : o.status === 'pending_fulfillment' ? false : null,   // Whatnot's API reports cancellations, not refunds
+    fees: status === 'cancelled' ? 0 : estimateFees({ subtotal: subtotal - discount, total: pence((a.total && a.total.amount) || 0) }, rates), feesEstimated: true,
     saleType: o.transaction_type || null, showId: o.show_id || null, lines,
     url: o.url && /^https:\/\/www\.whatnot\.com\//.test(o.url) ? o.url : null,
   };

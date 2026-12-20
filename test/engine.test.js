@@ -19,7 +19,7 @@ const ORDERS = FIX.map((n) => mapOrder(n, 'qwnmi0-90.myshopify.com'));
 test('Shopify orders map to the right statuses, totals, fees and units (real store data)', () => {
   const by = Object.fromEntries(ORDERS.map((o) => [o.number, o]));
   assert.equal(by.CV1015.status, 'paid'); assert.equal(by.CV1015.total, 14170); assert.equal(by.CV1015.fees, 464);
-  assert.equal(by.CV1016.status, 'refunded'); assert.equal(by.CV1016.total, 0); assert.equal(by.CV1016.fees, 178, 'fees are kept on refunds');
+  assert.equal(by.CV1016.status, 'cancelled', 'cancelled then refunded: a cancellation, not a sale'); assert.equal(by.CV1016.total, 0); assert.equal(by.CV1016.fees, 178, 'Shopify keeps its fee');
   assert.equal(by.CV1008.status, 'cancelled');
   assert.equal(by.CV1004.status, 'partially_refunded'); assert.equal(by.CV1004.refunded, 3099);
   assert.equal(by.CV1015.lines[0].sku, 'CV-CN-30TH-BOX'); assert.equal(by.CV1015.lines[0].qty, 3);
@@ -28,9 +28,11 @@ test('Shopify orders map to the right statuses, totals, fees and units (real sto
 
 test('totals over all time match the store: £1,129.50 from 11 orders, £49.39 fees', () => {
   const s = summarize(ORDERS, {});
-  assert.equal(s.total.sales, 112950); assert.equal(s.total.orders, 11); assert.equal(s.total.units, 33); assert.equal(s.total.fees, 4939);
+  assert.equal(s.total.sales, 112950); assert.equal(s.total.orders, 11); assert.equal(s.total.fees, 4939, 'incl. fees kept on cancelled orders');
+  assert.equal(s.total.gross, 112950 + 3099); assert.equal(s.total.refunds, 3099, 'CV1004 partial refund');
+  assert.equal(s.total.units, 34, 'units sold'); assert.equal(s.total.returnedUnits, 1, 'the refunded line on CV1004');
   assert.equal(s.total.profit, 112950 - 4939);
-  assert.equal(s.total.missingCost, 33);
+  assert.equal(s.total.missingCost, 34);
   assert.equal(s.byPlatform.shopify.sales, 112950); assert.equal(s.byPlatform.ebay.sales, 0);
 });
 
@@ -41,7 +43,7 @@ test('profit uses postage per order and item costs; units without a cost are rep
   assert.equal(s.total.cogs, 3850 * 3);
   assert.equal(s.total.postage, 320 * 11);
   assert.equal(s.total.profit, 112950 - 4939 - 3520 - 11550);
-  assert.equal(s.total.missingCost, 30);
+  assert.equal(s.total.missingCost, 31);
 });
 
 test('UK days and ranges follow Europe/London across the clock change', () => {

@@ -76,11 +76,16 @@ class Products {
    */
   table(listings, orders) {
     const rows = new Map();
-    const add = (ref, platform, sku, title) => { if (!rows.has(ref)) rows.set(ref, { ref, platform, sku: sku || null, title, units: 0, revenue: 0 }); return rows.get(ref); };
+    const add = (ref, platform, sku, title) => { if (!rows.has(ref)) rows.set(ref, { ref, platform, sku: sku || null, title, units: 0, returned: 0, revenue: 0 }); return rows.get(ref); };
     for (const l of listings) add(l.ref, l.platform, l.sku, l.title);
     for (const o of orders) {
       if (o.status === 'cancelled' || o.status === 'pending') continue;
-      for (const l of o.lines) { const r = add(lineRef(o.platform, l), o.platform, l.sku, l.title); r.units += Math.max(0, l.qty); r.revenue += l.unitPrice * Math.max(0, l.qty); if (!r.sku && l.sku) r.sku = l.sku; }
+      for (const l of o.lines) {
+        const r = add(lineRef(o.platform, l), o.platform, l.sku, l.title);
+        const sold = Math.max(0, l.qtyOrdered ?? l.qty), kept = Math.max(0, Math.min(sold, l.qty));
+        r.units += sold; r.returned += sold - kept; r.revenue += l.unitPrice * kept;   // units sold; revenue kept after refunds
+        if (!r.sku && l.sku) r.sku = l.sku;
+      }
     }
     const list = [...rows.values()];
     for (const r of list) { const g = this.groupFor(r.ref, r.sku); r.group = g ? g.id : null; }

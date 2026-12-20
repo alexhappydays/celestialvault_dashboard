@@ -24,7 +24,9 @@ class EbayLoginNeeded extends Error {}
 
 const amt = (a) => (a && a.value != null ? pence(a.value) : 0);
 
-/** One Fulfillment API order -> the common Order shape. Buyer details are never kept. */
+/** One Fulfillment API order -> the common Order shape. Buyer details are never kept.
+ *  Refunds are read at both levels eBay uses: the order (paymentSummary.refunds) and each line item
+ *  (lineItems[].refunds), each with its own date. A cancelled order is not a sale; eBay credits its fees. */
 function mapOrder(o) {
   const ps = o.pricingSummary || {};
   // What the seller sold for: items − discounts + postage the buyer paid (+ adjustments). eBay's own total
@@ -32,14 +34,36 @@ function mapOrder(o) {
   const itemsGross = amt(ps.priceSubtotal), discounts = amt(ps.priceDiscount) + amt(ps.deliveryDiscount);
   const shipping = amt(ps.deliveryCost), adjustment = amt(ps.adjustment);
   const gross = Math.max(0, itemsGross - discounts + shipping + adjustment);
-  const refunds = ((o.paymentSummary && o.paymentSummary.refunds) || []).filter((r) => String(r.refundStatus || 'REFUNDED').toUpperCase() === 'REFUNDED');
-  const refunded = Math.min(gross, refunds.reduce((a, r) => a + amt(r.amount), 0));
+  const id = String(o.orderId);
+  const items = o.lineItems || [];
+  const done = (r) => String(r.refundStatus || 'REFUNDED').toUpperCase() === 'REFUNDED';
+  const refunds = [];
+  for (const r of ((o.paymentSummary && o.paymentSummary.refunds) || []).filter(done)) {
+    refunds.push({ id: `ebay:${r.refundId || r.refundReferenceId || `${id}:o${refunds.length}`}`, at: Date.parse(r.refundDate) || null, amount: amt(r.amount), kind: 'refund', lines: null });
+  }
+  items.forEach((l, i) => {
+    const cost = amt(l.lineItemCost), qty = Number(l.quantity) || 0;
+    for (const r of (l.refunds || []).filter(done)) {
+      const a = amt(r.amount);
+      refunds.push({ id: `ebay:${r.refundId || r.refundReferenceId || `${id}:l${i}:${refunds.length}`}`, at: Date.parse(r.refundDate) || null, amount: a, kind: 'refund', lines: cost > 0 && a >= cost ? [{ i, qty, restocked: true }] : null });
+    }
+  });
+  let refunded = Math.min(gross, refunds.reduce((a, r) => a + r.amount, 0));
   const pay = String(o.orderPaymentStatus || '').toUpperCase();
   const cancelled = String((o.cancelStatus && o.cancelStatus.cancelState) || '').toUpperCase() === 'CANCELED';
+  const fstat = String(o.orderFulfillmentStatus || '').toUpperCase();
+  const fulfilled = fstat === 'FULFILLED' || fstat === 'IN_PROGRESS' ? true : fstat === 'NOT_STARTED' ? false : null;
   let status = pay === 'FULLY_REFUNDED' || (refunded >= gross && gross > 0) ? 'refunded' : pay === 'PARTIALLY_REFUNDED' || refunded > 0 ? 'partially_refunded' : pay === 'PENDING' || pay === 'FAILED' ? 'pending' : 'paid';
-  if (cancelled && status !== 'refunded' && status !== 'partially_refunded') status = 'cancelled';
-  const fullyGone = status === 'refunded' || status === 'cancelled';
-  const lines = (o.lineItems || []).map((l) => {
+  if (cancelled) status = 'cancelled';
+  if (status === 'refunded') {
+    if (refunded < gross) refunded = gross;                                // eBay says fully refunded but itemised less
+    // A full refund with no item detail: every unit came back (or was never sent).
+    if (!refunds.some((r) => r.lines)) { const last = refunds[refunds.length - 1]; if (last) last.lines = items.map((l, i) => ({ i, qty: Number(l.quantity) || 0, restocked: true })); }
+  }
+  const gone = status === 'refunded' || status === 'cancelled';
+  const back = new Map();
+  for (const r of refunds) for (const x of r.lines || []) back.set(x.i, (back.get(x.i) || 0) + x.qty);
+  const lines = items.map((l, i) => {
     const qty = Number(l.quantity) || 0;
     const item = l.legacyItemId ? String(l.legacyItemId) : null;
     return {
@@ -47,20 +71,20 @@ function mapOrder(o) {
       title: String(l.title || '').slice(0, 200),
       productRef: item,
       variantRef: item && l.legacyVariationId ? `${item}-${l.legacyVariationId}` : item,
-      qty: fullyGone ? 0 : qty,
+      qty: gone ? 0 : Math.max(0, qty - (back.get(i) || 0)),
       qtyOrdered: qty,
       unitPrice: qty ? Math.round(amt(l.lineItemCost) / qty) : 0,
     };
   });
-  const id = String(o.orderId);
   return {
     key: `ebay:${id}`, platform: 'ebay', id,
     number: o.salesRecordReference ? `#${o.salesRecordReference}` : id,
     createdAt: Date.parse(o.creationDate), updatedAt: Date.parse(o.lastModifiedDate || o.creationDate),
     status, currency: (ps.total && ps.total.currency) || 'GBP',
-    itemsGross, discounts, shipping, tax: 0,
+    itemsGross, discounts, shipping, tax: 0, gross,
     total: status === 'cancelled' ? 0 : gross - refunded,
-    refunded, fees: amt(o.totalMarketplaceFee), lines,
+    refunded, refunds, fulfilled, returnState: null,
+    fees: status === 'cancelled' ? 0 : amt(o.totalMarketplaceFee), lines,
     url: `https://www.ebay.co.uk/sh/ord/details?orderid=${encodeURIComponent(id)}`,
   };
 }

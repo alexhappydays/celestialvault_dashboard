@@ -41,8 +41,11 @@ test('TikTok export: lines grouped per order, seller discount off, postage once,
   assert.equal(c.status, 'cancelled'); assert.equal(c.total, 0); assert.equal(c.fees, 0);
   assert.equal(ref.status, 'refunded'); assert.equal(ref.total, 0);
   assert.doesNotMatch(JSON.stringify(r.orders), /buyer_99|Private Person|7700900000|Secret Lane/);
+  assert.equal(ref.refunds.length, 1); assert.equal(ref.refunds[0].amount, 3000); assert.equal(ref.refunds[0].lines[0].qty, 1, 'a full refund returns every unit');
   const s = summarize(r.orders, {});
-  assert.equal(s.total.orders, 1); assert.equal(s.total.units, 3);
+  assert.equal(s.total.orders, 2, 'the refunded order was a sale; the cancelled one was not');
+  assert.equal(s.total.units, 4); assert.equal(s.total.returnedUnits, 1);
+  assert.equal(s.total.sales, 14399, 'net of the £30 refund'); assert.equal(s.total.refunds, 3000);
 });
 
 test('TikTok export: anything else is refused with a clear message', () => {

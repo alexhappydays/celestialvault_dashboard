@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const ALLOWED = new Set([
-  'app:state', 'dash:get', 'orders:list',
+  'app:state', 'dash:get', 'orders:list', 'orders:export',
   'products:table', 'products:create', 'products:assign', 'products:unassign', 'products:update',
   'settings:set', 'secret:set', 'connect:test', 'ebay:login', 'tiktok:login', 'tiktok:import', 'sync:now', 'alerts:test', 'platform:disconnect', 'open:url',
 ]);

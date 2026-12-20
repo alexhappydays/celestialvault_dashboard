@@ -38,6 +38,7 @@ const COLS = {
   shipOriginal: ['original shipping fee'], shipSellerDiscount: ['shipping fee seller discount'], shipAfter: ['shipping fee after discount'],
   refund: ['order refund amount'], created: ['created time'], paid: ['paid time'], cancelled: ['cancelled time'],
   fulfilment: ['fulfillment type', 'fulfilment type'],
+  shipped: ['shipped time'], delivered: ['delivered time'],
 };
 const money = (v) => {
   const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/);
@@ -93,6 +94,7 @@ function importTiktokCsv(text, { rates } = {}) {
     const cancelled = /cancel/.test(status) || !!get(first, 'cancelled');
     const unpaid = /unpaid|awaiting payment/.test(status);
     const lines = new Map();
+    const returnedBy = new Map();
     let itemsGross = 0, discounts = 0;
     for (const r of rs) {
       const qty = Number(get(r, 'qty')) || 0;
@@ -103,6 +105,7 @@ function importTiktokCsv(text, { rates } = {}) {
       const variation = get(r, 'variation');
       const x = lines.get(k) || { sku: get(r, 'sellerSku') || null, title: `${get(r, 'product')}${variation && variation !== 'Default' ? ` · ${variation}` : ''}`.slice(0, 200), productRef: null, variantRef: get(r, 'skuId') || null, qty: 0, qtyOrdered: 0, unitPrice: money(get(r, 'unitOriginal')) || (qty ? Math.round(before / qty) : 0) };
       x.qtyOrdered += qty; x.qty += cancelled ? 0 : Math.max(0, qty - returned);
+      if (returned > 0) returnedBy.set(k, (returnedBy.get(k) || 0) + Math.min(qty, returned));
       lines.set(k, x);
     }
     const shipping = money(get(first, 'shipOriginal') || get(first, 'shipAfter'));
@@ -112,10 +115,16 @@ function importTiktokCsv(text, { rates } = {}) {
     const st = cancelled ? 'cancelled' : unpaid ? 'pending' : refunded >= gross && gross > 0 ? 'refunded' : refunded > 0 ? 'partially_refunded' : 'paid';
     const createdAt = ukTime(get(first, 'created'));
     const kept = st === 'cancelled' ? 0 : gross - refunded;
+    const shippedAt = ukTime(get(first, 'shipped')), deliveredAt = ukTime(get(first, 'delivered'));
+    const fulfilled = shippedAt || deliveredAt || /shipped|transit|delivered|completed/.test(status) ? true : /awaiting|to ship|unpaid/.test(status) ? false : null;
+    const keys = [...lines.keys()];
+    // The export has no refund date: the refund is dated at delivery (a return follows it), else at the order.
+    const refunds = refunded > 0 && st !== 'cancelled' ? [{ id: `tiktok:${id}:csv`, at: Math.max(createdAt, deliveredAt || shippedAt || 0), amount: refunded, kind: returnedBy.size ? 'return' : 'refund',
+      lines: returnedBy.size ? [...returnedBy].map(([k, q]) => ({ i: keys.indexOf(k), qty: q, restocked: true })) : st === 'refunded' ? keys.map((k, i) => ({ i, qty: lines.get(k).qtyOrdered, restocked: true })) : null }] : [];
     orders.push({
       key: `tiktok:${id}`, platform: 'tiktok', id, number: id, createdAt, updatedAt: createdAt,
-      status: st, currency: 'GBP', itemsGross, discounts, shipping, tax: 0, total: kept, refunded,
-      fees: st === 'cancelled' || st === 'pending' ? 0 : estimateFees(kept, rates), feesEstimated: true, source: 'csv',
+      status: st, currency: 'GBP', itemsGross, discounts, shipping, tax: 0, gross, total: kept, refunded, refunds, fulfilled, returnState: null,
+      fees: st === 'cancelled' || st === 'pending' ? 0 : estimateFees(kept, rates), feesEstimated: true, source: 'csv',   // TikTok returns its commission on refunded items
       lines: [...lines.values()],
       url: `https://seller-uk.tiktok.com/order/detail?order_no=${encodeURIComponent(id)}`,
     });

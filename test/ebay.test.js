@@ -35,7 +35,9 @@ test('eBay refunds, cancellations and pending payments', () => {
   assert.equal(canc.status, 'cancelled'); assert.equal(canc.total, 0);
   assert.equal(mapOrder(order({ orderPaymentStatus: 'PENDING' })).status, 'pending');
   const s = summarize([mapOrder(order()), full, part, canc], {});
-  assert.equal(s.total.orders, 2); assert.equal(s.total.sales, 8897 + 7897); assert.equal(s.byPlatform.ebay.fees, 1240 * 4);
+  assert.equal(canc.fees, 0, 'eBay credits fees on a cancellation');
+  assert.equal(s.total.orders, 3, 'a refunded order was still a sale'); assert.equal(s.total.sales, 8897 + 7897); assert.equal(s.total.refunds, 8897 + 1000);
+  assert.equal(s.byPlatform.ebay.fees, 1240 * 3);
 });
 
 function rig({ refresh = 'v^1.1#refresh', responses = [] } = {}) {

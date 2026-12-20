@@ -21,6 +21,7 @@ const { Whatnot, TOKEN_RE: WN_TOKEN_RE } = require('./engine/connectors/whatnot'
 const { importTiktokCsv, estimateFees: ttEstimate } = require('./engine/connectors/tiktok-csv');
 const { Tiktok, serviceIdFrom, APP_KEY_RE: TT_KEY_RE, SECRET_RE: TT_SECRET_RE } = require('./engine/connectors/tiktok');
 const { PLATFORMS } = require('./engine/model');
+const { ordersCsv } = require('./engine/export');
 const { DISCORD_RE, TG_TOKEN_RE } = require('./engine/alerts');
 
 const TEST = !!process.env.CV_TEST;
@@ -43,7 +44,7 @@ const DEFAULT_SETTINGS = {
   tiktok: { appKey: '', serviceId: '', shopCipher: '', shopName: '', signedInAt: 0, refreshExpiresAt: 0, csvRates: { commission: '9', fixed: '0.5' } },
   whatnot: { rates: { commission: '6.67', processing: '2.42', fixed: '0.25', vat: true } },
   postage: { shopify: '', ebay: '', tiktok: '', whatnot: '' },
-  alerts: { desktop: true, sound: true, telegram: { enabled: false, chatId: '' }, discord: { enabled: false } },
+  alerts: { desktop: true, sound: true, refunds: true, telegram: { enabled: false, chatId: '' }, discord: { enabled: false } },
 };
 let settings = merge(DEFAULT_SETTINGS, store.load('settings', {}));
 function merge(a, b) { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) o[k] = v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object' ? merge(a[k], v) : v; return o; }
@@ -164,7 +165,7 @@ const CHANNELS = {
     if (a.postage) { for (const [p, v] of Object.entries(obj(a.postage, 'postage'))) { platform(p); const m = money(v, `${p} postage`); next.postage[p] = m == null ? '' : (m / 100).toFixed(2); } }
     if (a.alerts) {
       const x = obj(a.alerts, 'alerts');
-      for (const k of ['desktop', 'sound']) if (k in x) { if (typeof x[k] !== 'boolean') fail(`${k} must be on or off`); next.alerts[k] = x[k]; }
+      for (const k of ['desktop', 'sound', 'refunds']) if (k in x) { if (typeof x[k] !== 'boolean') fail(`${k} must be on or off`); next.alerts[k] = x[k]; }
       if (x.telegram) { const t = obj(x.telegram, 'telegram'); if ('enabled' in t) next.alerts.telegram.enabled = !!t.enabled; if ('chatId' in t) next.alerts.telegram.chatId = str(t.chatId, 'chat id', { max: 24, re: /^-?\d{3,20}$/ }); }
       if (x.discord) { const d = obj(x.discord, 'discord'); if ('enabled' in d) next.alerts.discord.enabled = !!d.enabled; }
     }
@@ -252,6 +253,16 @@ const CHANNELS = {
     const t = await c.test();
     engine.sync('tiktok').catch(() => {});
     return t;
+  },
+  'orders:export': async (a) => {
+    a = obj(a || {}, 'orders:export');
+    const list = engine.orders({ platform: a.platform ? platform(a.platform) : null, from: ts(a.from, 'from') || 0, to: ts(a.to, 'to') ?? Infinity, limit: 100000 });
+    if (!list.length) fail('there are no orders in this range to export');
+    const day = new Date().toISOString().slice(0, 10);
+    const r = await dialog.showSaveDialog(win, { title: 'Export orders', defaultPath: path.join(app.getPath('downloads'), `celestial-vault-orders-${day}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+    fs.writeFileSync(r.filePath, ordersCsv(list), 'utf8');
+    return { ok: true, rows: list.length, file: path.basename(r.filePath) };
   },
   'open:url': (a) => { a = obj(a, 'open:url'); const u = str(a.url, 'link', { max: 500 }); if (!OPEN_HOSTS.test(u)) fail('that link is not on the allowed list'); shell.openExternal(u); return { ok: true }; },
 };

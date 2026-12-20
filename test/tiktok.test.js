@@ -53,8 +53,9 @@ test('TikTok cancellations: whole order or single units', () => {
   const one = mapOrder(raw({ status: 'AWAITING_SHIPMENT', line_items: [raw().line_items[0], { ...raw().line_items[1], display_status: 'CANCELLED' }] }));
   assert.equal(one.status, 'partially_refunded'); assert.equal(one.refunded, 5500); assert.equal(one.lines[0].qty, 1);
   assert.equal(mapOrder(raw({ status: 'UNPAID' })).status, 'pending');
+  assert.equal(one.refunds[0].lines[0].restocked, true, 'a unit cancelled before dispatch never left');
   const s = summarize([mapOrder(raw()), c, one], {});
-  assert.equal(s.total.orders, 2); assert.equal(s.total.units, 3);
+  assert.equal(s.total.orders, 2); assert.equal(s.total.units, 4); assert.equal(s.total.returnedUnits, 1, 'units sold less the cancelled unit = 3');
 });
 
 function rig({ responses = [], refresh = 'rt-1', cfg = {} } = {}) {
@@ -86,28 +87,30 @@ test('TikTok sign-in: code exchange sent once, then the GB shop is chosen', asyn
 test('TikTok orders: signed POST search with paging; settled orders get fees on a later sync; finance rechecked at most every 6 h', async () => {
   const r = rig({ responses: [
     tok(3),
+    { code: 0, data: { return_orders: [] } },                                     // returns and refunds first
     { code: 0, data: { orders: [raw()], next_page_token: 'p2' } },
     { code: 0, data: { orders: [raw({ id: '2', status: 'CANCELLED' })], next_page_token: '' } },
     { code: 0, data: { sku_transactions: [] } },                                  // order 1 not settled yet
   ] });
   const first = await r.c.orders(null);
   assert.equal(first.length, 2);
-  const search = r.calls[1];
+  assert.match(r.calls[1].url, /\/return_refund\/202309\/returns\/search\?/);
+  const search = r.calls[2];
   assert.equal(search.o.method, 'POST'); assert.equal(search.o.body, '{}');
   const u = new URL(search.url);
   const params = Object.fromEntries(u.searchParams); const sig = params.sign;
   assert.equal(sig, sign(SECRET, '/order/202309/orders/search', params, '{}'));
-  assert.equal(new URL(r.calls[2].url).searchParams.get('page_token'), 'p2');
-  assert.match(r.calls[3].url, /\/finance\/202501\/orders\/578123456789012345\/statement_transactions\?/);
+  assert.equal(new URL(r.calls[3].url).searchParams.get('page_token'), 'p2');
+  assert.match(r.calls[4].url, /\/finance\/202501\/orders\/578123456789012345\/statement_transactions\?/);
   assert.ok(r.cache.pend['578123456789012345']); assert.ok(!r.cache.pend['2'], 'cancelled orders need no settlement');
 
   // An hour later nothing changed: no finance call. Seven hours later it is settled and the order comes back with fees.
   r.tick(3600e3);
-  responsesPush(r, { code: 0, data: { orders: [] } });
+  responsesPush(r, { code: 0, data: { return_orders: [] } }, { code: 0, data: { orders: [] } });
   assert.deepEqual(await r.c.orders(Date.parse('2026-12-19T11:50:00Z')), []);
-  assert.equal(JSON.parse(r.calls[4].o.body).update_time_ge, Math.floor(Date.parse('2026-12-19T11:50:00Z') / 1000));
+  assert.equal(JSON.parse(r.calls[6].o.body).update_time_ge, Math.floor(Date.parse('2026-12-19T11:50:00Z') / 1000));
   r.tick(6 * 3600e3);
-  responsesPush(r, { code: 0, data: { orders: [] } }, { code: 0, data: { fee_and_tax_amount: '-9.87', sku_transactions: [{ revenue_breakdown: {} }] } });
+  responsesPush(r, { code: 0, data: { return_orders: [] } }, { code: 0, data: { orders: [] } }, { code: 0, data: { fee_and_tax_amount: '-9.87', sku_transactions: [{ revenue_breakdown: {} }] } });
   const later = await r.c.orders(Date.now());
   assert.equal(later.length, 1); assert.equal(later[0].fees, 987); assert.equal(later[0].feesPending, false);
   assert.ok(!r.cache.pend['578123456789012345'], 'settled orders leave the queue');
@@ -115,7 +118,7 @@ test('TikTok orders: signed POST search with paging; settled orders get fees on 
 function responsesPush(r, ...xs) { r.c.http = ((orig) => async (url, o) => { if (xs.length) { r.calls.push({ url, o }); return xs.shift(); } return orig(url, o); })(r.c.http); }
 
 test('TikTok tokens: an expired access token is refreshed once; a revoked refresh token asks to authorise; a network error keeps it', async () => {
-  const r = rig({ responses: [tok(4), { code: 105002, message: 'Expired access token' }, tok(5), { code: 0, data: { orders: [] } }] });
+  const r = rig({ responses: [tok(4), { code: 105002, message: 'Expired access token' }, tok(5), { code: 0, data: { return_orders: [] } }, { code: 0, data: { orders: [] } }] });
   await r.c.orders(Date.now());
   assert.equal(r.calls[3].o.headers['x-tts-access-token'], 'at-5');
 

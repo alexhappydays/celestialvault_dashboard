@@ -14,9 +14,19 @@ function saleText(o) {
   return { title: `New sale · ${(PLATFORMS[o.platform] || {}).label || o.platform} · ${gbp(o.total)}`, body: `${what || 'order'} (${o.number})` };
 }
 
-/** settings.alerts: { telegram: { enabled, chatId }, discord: { enabled } }; secret(name). */
-async function sendPhone(o, { settings, secret, http, log = () => {} }) {
-  const { title, body } = saleText(o);
+/** Text for any order event: a new sale, a refund, a return request or a cancellation. */
+function eventText(o, ev = { kind: 'sale' }) {
+  const label = (PLATFORMS[o.platform] || {}).label || o.platform;
+  if (!ev || ev.kind === 'sale') return saleText(o);
+  const items = o.lines.map((l) => `${l.title}${(l.qtyOrdered || l.qty) > 1 ? ` ×${l.qtyOrdered || l.qty}` : ''}`);
+  const what = items.length > 2 ? `${items.slice(0, 2).join(', ')} +${items.length - 2} more` : items.join(', ');
+  const titles = { refund: `Refund · ${label} · −${gbp(ev.amount || 0)}`, return: `Return requested · ${label}`, cancel: `Order cancelled · ${label} · ${gbp(ev.amount || 0)}` };
+  return { title: titles[ev.kind] || `Update · ${label}`, body: `${what || 'order'} (${o.number})` };
+}
+
+/** settings.alerts: { telegram: { enabled, chatId }, discord: { enabled } }; secret(name). text: { title, body } (default: the sale). */
+async function sendPhone(o, { settings, secret, http, log = () => {}, text = null }) {
+  const { title, body } = text || saleText(o);
   const a = (settings && settings.alerts) || {};
   const jobs = [];
   if (a.telegram && a.telegram.enabled) {
@@ -32,4 +42,4 @@ async function sendPhone(o, { settings, secret, http, log = () => {} }) {
   await Promise.all(jobs);
 }
 
-module.exports = { saleText, sendPhone, gbp, DISCORD_RE, TG_TOKEN_RE };
+module.exports = { saleText, eventText, sendPhone, gbp, DISCORD_RE, TG_TOKEN_RE };

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Link2, Plus, Sparkles, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
-import type { ListingRow, ProductGroup, ProductTable } from '@/lib/api';
+import type { ProductGroup, ProductTable } from '@/lib/api';
 import { gbp, num } from '@/lib/format';
 import { CALM } from '@/lib/utils';
 import { Count } from '@/components/ui/count';
@@ -30,6 +30,7 @@ function DraftInput({ value, onSave, className, placeholder, label, mono = false
 export function Products() {
   const { app, call, toast, dataTick } = useApp();
   const [t, setT] = useState<ProductTable | null>(null);
+  const [bulk, setBulk] = useState(false);
   const load = useCallback(() => call<ProductTable>('products:table', undefined, { quiet: true }).then(setT).catch(() => {}), [call]);
   useEffect(() => { load(); }, [load, dataTick]);
   if (!app || !t) return null;
@@ -38,7 +39,8 @@ export function Products() {
   const loose = t.rows.filter((r) => !r.group);
   const priced = t.groups.filter((g) => g.cost != null).length;
   const act = async (ch: string, arg: unknown, msg?: string) => { await call(ch, arg); if (msg) toast(msg); await load(); };
-  const memberRows = (g: ProductGroup) => g.members.map((m) => byRef.get(m)).filter(Boolean) as ListingRow[];
+  // Every listing in the product: matched by hand (members) or by the same SKU (the engine sets row.group for both).
+  const memberRows = (g: ProductGroup) => t.rows.filter((r) => r.group === g.id || g.members.includes(r.ref));
   return (
     <div className="flex flex-col gap-4">
       <section aria-label="Product figures" className="grid grid-cols-3 gap-4">
@@ -90,16 +92,19 @@ export function Products() {
                     <td className="px-3 py-3"><DraftInput label={`Item cost of ${g.name}`} value={g.cost == null ? '' : (g.cost / 100).toFixed(2)} placeholder="0.00" money className="w-[110px]" onSave={(v) => act('products:update', { id: g.id, cost: v === '' ? null : Number(v.replace(/[£,]/g, '')) }, 'Cost saved')} /></td>
                     <td className="px-3 py-3">
                       <span className="flex flex-wrap gap-1.5">
-                        {rows.map((r) => (
-                          <span key={r.ref} className="well inline-flex items-center gap-1.5 rounded-full py-1 pl-2.5 pr-1 text-[12px]" title={r.title}>
-                            <i className="h-2 w-2 rounded-full" style={{ background: P[r.platform].color }} />{P[r.platform].label}
-                            <button type="button" aria-label={`Remove the ${P[r.platform].label} listing from ${g.name}`} className="faint grid h-5 w-5 place-items-center rounded-full hover:bg-[var(--well)] hover:text-[var(--down)]" onClick={() => act('products:unassign', { ref: r.ref })}><X size={12} aria-hidden="true" /></button>
-                          </span>
-                        ))}
-                        {!rows.length && <span className="faint text-[12px]">matched by SKU</span>}
+                        {rows.map((r) => {
+                          const byHand = g.members.includes(r.ref);
+                          return (
+                            <span key={r.ref} className={`well inline-flex items-center gap-1.5 rounded-full py-1 pl-2.5 text-[12px] ${byHand ? 'pr-1' : 'pr-2.5'}`} title={`${r.title}${byHand ? '' : ' · matched by SKU'}`}>
+                              <i className="h-2 w-2 rounded-full" style={{ background: P[r.platform].color }} />{P[r.platform].label}
+                              {byHand && <button type="button" aria-label={`Remove the ${P[r.platform].label} listing from ${g.name}`} className="faint grid h-5 w-5 place-items-center rounded-full hover:bg-[var(--well)] hover:text-[var(--down)]" onClick={() => act('products:unassign', { ref: r.ref })}><X size={12} aria-hidden="true" /></button>}
+                            </span>
+                          );
+                        })}
+                        {!rows.length && <span className="faint text-[12px]">no listings yet</span>}
                       </span>
                     </td>
-                    <td className="py-3 pl-3 pr-5 text-right"><b>{num(rows.reduce((a, r) => a + r.units, 0))}</b><small className="faint block text-[12px]">{gbp(rows.reduce((a, r) => a + r.revenue, 0))}</small></td>
+                    <td className="py-3 pl-3 pr-5 text-right">{(() => { const u = rows.reduce((a, r) => a + r.units, 0), back = rows.reduce((a, r) => a + (r.returned || 0), 0); return <><b>{num(u)}</b>{back ? <small className="ml-1.5 text-[11.5px] text-[var(--down)]" title={`${back} refunded or returned`}>−{back} · {Math.round((back / Math.max(1, u)) * 100)}%</small> : null}<small className="faint block text-[12px]">{gbp(rows.reduce((a, r) => a + r.revenue, 0))} kept</small></>; })()}</td>
                   </tr>
                 );
               })}
@@ -112,7 +117,7 @@ export function Products() {
         <Land i={3} className="glass overflow-hidden" label="Listings not matched">
           <header className="flex flex-wrap items-center gap-2 px-5 pb-3 pt-5">
             <h2 className="text-[15px] font-semibold">Listings not in a product</h2><span className="faint text-[12.5px]">{loose.length} from your orders and catalogues</span>
-            <button type="button" className="btn btn-sm ml-auto" onClick={async () => { for (const r of loose) await call('products:create', { name: r.title, sku: r.sku || '', members: [r.ref] }); toast(`${loose.length} products created: add their costs above`); await load(); }}><Plus size={14} aria-hidden="true" />One product per listing</button>
+            <button type="button" className="btn btn-sm ml-auto" disabled={bulk} onClick={async () => { setBulk(true); let n = 0; try { for (const r of loose) { await call('products:create', { name: r.title, sku: r.sku || '', members: [r.ref] }); n++; } } catch { /* the error was shown */ } finally { setBulk(false); if (n) toast(`${n} products created: add their costs above`); await load(); } }}><Plus size={14} aria-hidden="true" />{bulk ? 'Creating…' : 'One product per listing'}</button>
           </header>
           <table className="w-full border-collapse text-[13.5px]">
             <tbody>
@@ -120,7 +125,7 @@ export function Products() {
                 <tr key={r.ref} className="row border-t border-[var(--line)]">
                   <td className="w-full max-w-0 py-2.5 pl-5 pr-3"><span className="flex min-w-0 items-center gap-2"><i className="h-2 w-2 flex-none rounded-full" style={{ background: P[r.platform].color }} /><b className="truncate font-medium">{r.title}</b></span></td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[12px]">{r.sku || <span className="faint font-sans">no SKU</span>}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right"><b>{r.units}</b> <span className="faint">sold</span></td>
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right"><b>{r.units}</b> <span className="faint">sold</span>{r.returned ? <small className="ml-1.5 text-[11.5px] text-[var(--down)]">−{r.returned}</small> : null}</td>
                   <td className="whitespace-nowrap py-2 pl-3 pr-5">
                     <span className="flex items-center justify-end gap-2">
                       {t.groups.length > 0 && (

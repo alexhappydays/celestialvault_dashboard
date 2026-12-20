@@ -1,15 +1,17 @@
 'use strict';
 // Totals for a date range, overall and per platform, in pence, with days in UK time (Europe/London).
 //
-// sales    what buyers paid and kept: order totals after refunds and cancellations (incl. postage charged)
-// orders   orders that still count (not cancelled, not fully refunded)
-// units    items still sold
-// fees     platform and payment fees on every order in the range, including refunded ones (Shopify, eBay
-//          and others keep their fees on refunds)
-// postage  your postage cost: the per-order amount set for the platform x orders that count
-// cogs     item cost x units, where you entered a cost; units without a cost are counted in missingCost
-// profit   sales - fees - postage - cogs
-const { PLATFORMS, counts, units } = require('./model');
+// A sale counts on the day it was placed; each refund counts on the day it was made. So:
+// gross     what buyers paid for orders placed in the range (incl. postage they paid), before refunds
+// refunds   money refunded in the range (on any order, old or new)
+// sales     gross - refunds: net sales
+// orders    orders placed in the range (not cancelled or unpaid)
+// units     units sold in the range;  returnedUnits  units refunded in the range
+// fees      platform and payment fees on orders placed in the range (platforms keep most of them on refunds)
+// postage   your postage cost per order placed (not for an order refunded before it was sent)
+// cogs      item cost x units sold, less the cost of units that came back (restocked) in the range
+// profit    sales - fees - postage - cogs
+const { PLATFORMS, economics } = require('./model');
 
 const TZ = 'Europe/London';
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -48,48 +50,57 @@ function range(name, now = Date.now()) {
   }
 }
 
-const blank = () => ({ sales: 0, orders: 0, units: 0, fees: 0, postage: 0, cogs: 0, profit: 0, refunded: 0, missingCost: 0, shippingCharged: 0, feesPending: 0 });
+const blank = () => ({ gross: 0, refunds: 0, sales: 0, orders: 0, units: 0, returnedUnits: 0, refundCount: 0, fees: 0, postage: 0, cogs: 0, profit: 0, refunded: 0, missingCost: 0, shippingCharged: 0, feesPending: 0, openReturns: 0 });
 
 /**
- * orders: Order[]; products: Products (costFor); postage: { platform: pence per order }.
- * Returns { total, byPlatform, byDay: [{ day, sales: { platform: pence }, profit }], topProducts }.
+ * orders: Order[]; products: Products (costFor, groupFor); postage: { platform: pence per order }.
+ * Returns { total, byPlatform, byDay: [{ day, sales: { platform: pence }, refunds, profit, orders }], topProducts, heat }.
  */
 function summarize(orders, { from = 0, to = Infinity, products = null, postage = {} } = {}) {
   const total = blank(), byPlatform = {}, days = new Map(), top = new Map();
   const heat = Array.from({ length: 4 }, () => Array(7).fill(0));   // sales by part of day x weekday
   for (const p of Object.keys(PLATFORMS)) byPlatform[p] = blank();
+  const inRange = (t) => t >= from && t <= to;
+  const dayOf = (t) => { const k = ukDay(t); let d = days.get(k); if (!d) { d = { day: k, sales: {}, refunds: 0, profit: 0, orders: 0 }; days.set(k, d); } return d; };
   for (const o of orders) {
-    if (!(o.createdAt >= from && o.createdAt <= to)) continue;
+    const cost = (l) => (products ? products.costFor(o.platform, l) : null);
+    const E = economics(o, { cost, postage: postage[o.platform] });
     const P = byPlatform[o.platform] || (byPlatform[o.platform] = blank());
-    const rows = [total, P];
-    const add = (k, v) => { for (const r of rows) r[k] += v; };
-    add('fees', o.fees || 0);
-    add('refunded', o.refunded || 0);
-    let profit = -(o.fees || 0);
-    if (counts(o)) {
-      const post = Number.isInteger(postage[o.platform]) ? postage[o.platform] : 0;
-      let cogs = 0, missing = 0;
-      for (const l of o.lines) {
-        const q = Math.max(0, l.qty);
-        if (!q) continue;
-        const c = products ? products.costFor(o.platform, l) : null;
-        if (c == null) missing += q; else cogs += c * q;
+    const add = (k, v) => { total[k] += v; P[k] += v; };
+    if (!E.sale) {
+      if (E.lostFees && inRange(E.lostFees.at)) { add('fees', E.lostFees.amount); add('profit', -E.lostFees.amount); dayOf(E.lostFees.at).profit -= E.lostFees.amount; }
+      continue;
+    }
+    if (inRange(E.sale.at)) {
+      const s = E.sale;
+      add('gross', s.gross); add('orders', 1); add('units', s.units); add('fees', s.fees); add('postage', s.postage); add('cogs', s.cogs); add('missingCost', s.missing); add('shippingCharged', o.shipping || 0);
+      if (o.feesPending) add('feesPending', 1);
+      if (o.returnState === 'requested' || o.returnState === 'open') add('openReturns', 1);
+      const net = s.gross - s.fees - s.postage - s.cogs;
+      add('profit', net);
+      const d = dayOf(s.at);
+      d.sales[o.platform] = (d.sales[o.platform] || 0) + s.gross; d.orders++; d.profit += net;
+      const sl = ukSlot(s.at); heat[sl.part][sl.wd] += s.gross;
+      o.lines.forEach((l) => {
+        const q = Math.max(0, l.qtyOrdered || 0);
+        if (!q) return;
         const g = products ? products.groupFor(`${o.platform}:${l.variantRef || l.productRef}`, l.sku) : null;
         const key = g ? `g:${g.id}` : `${o.platform}:${l.sku || l.title}`;
-        const t = top.get(key) || { key, name: g ? g.name : l.title, sku: g ? g.sku : l.sku, units: 0, revenue: 0, platforms: new Set() };
-        t.units += q; t.revenue += l.unitPrice * q; t.platforms.add(o.platform);
+        const t = top.get(key) || { key, name: g ? g.name : l.title, sku: g ? g.sku : l.sku, units: 0, returned: 0, revenue: 0, platforms: new Set() };
+        const kept = Math.max(0, Math.min(q, l.qty ?? q));
+        t.units += q; t.returned += q - kept; t.revenue += l.unitPrice * kept; t.platforms.add(o.platform);
         top.set(key, t);
-      }
-      add('sales', o.total); add('orders', 1); add('units', units(o)); add('postage', post); add('cogs', cogs); add('missingCost', missing); add('shippingCharged', o.shipping || 0); if (o.feesPending) add('feesPending', 1);
-      profit += o.total - post - cogs;
+      });
     }
-    for (const r of rows) r.profit += profit;
-    const day = ukDay(o.createdAt);
-    const d = days.get(day) || { day, sales: {}, profit: 0, orders: 0 };
-    if (counts(o)) { d.sales[o.platform] = (d.sales[o.platform] || 0) + o.total; d.orders++; const sl = ukSlot(o.createdAt); heat[sl.part][sl.wd] += o.total; }
-    d.profit += profit;
-    days.set(day, d);
+    for (const r of E.refunds) {
+      if (!inRange(r.at)) continue;
+      add('refunds', r.amount); add('refunded', r.amount); add('refundCount', 1); add('returnedUnits', r.units); add('cogs', -r.cogsBack);
+      add('profit', -(r.amount - r.cogsBack));
+      const d = dayOf(r.at);
+      d.refunds += r.amount; d.profit -= r.amount - r.cogsBack;
+    }
   }
+  for (const r of [total, ...Object.values(byPlatform)]) r.sales = r.gross - r.refunds;
   const topProducts = [...top.values()].map((t) => ({ ...t, platforms: [...t.platforms] })).sort((a, b) => b.revenue - a.revenue).slice(0, 12);
   return { total, byPlatform, byDay: fillDays([...days.values()], from, to), topProducts, heat };
 }
@@ -104,7 +115,7 @@ function fillDays(days, from, to) {
   for (let t = Date.parse(`${first}T12:00:00Z`), n = 0; n < 4000; t += 86400e3, n++) {
     const day = new Date(t).toISOString().slice(0, 10);
     if (day > last) break;
-    out.push(map.get(day) || { day, sales: {}, profit: 0, orders: 0 });
+    out.push(map.get(day) || { day, sales: {}, refunds: 0, profit: 0, orders: 0 });
   }
   return out;
 }

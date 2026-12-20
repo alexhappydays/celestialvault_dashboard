@@ -42,36 +42,70 @@ function serviceIdFrom(input) {
   return null;
 }
 
-/** One order from orders/search -> the common Order shape (finance applied separately). Buyer details are dropped. */
-function mapOrder(o, fin = null) {
+const SENT = new Set(['PARTIALLY_SHIPPING', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED']);
+const UNSENT = new Set(['UNPAID', 'ON_HOLD', 'AWAITING_SHIPMENT', 'AWAITING_COLLECTION']);
+
+/** One record from return_refund/returns/search -> { id, orderId, at, amount, done, state, type, skus }. */
+function mapReturn(r) {
+  const st = String(r.return_status || '').toUpperCase();
+  const ra = r.refund_amount || {};
+  const state = /REJECT/.test(st) ? 'declined' : /CANCEL/.test(st) ? 'closed' : /COMPLETE/.test(st) ? 'closed' : /PENDING|REQUEST/.test(st) && !/SUCCESS/.test(st) ? 'requested' : 'open';
+  return {
+    id: String(r.return_id || ''), orderId: String(r.order_id || ''),
+    at: (Number(r.update_time) || Number(r.create_time) || 0) * 1000,
+    amount: Math.abs(pence(ra.refund_total || ra.refund_subtotal || 0)),
+    done: /COMPLETE/.test(st), state, type: String(r.return_type || '').toUpperCase(),
+    skus: (r.return_line_items || []).map((x) => String(x.sku_id || x.product_id || '')).filter(Boolean),
+  };
+}
+
+/** One order from orders/search -> the common Order shape (finance and returns applied). Buyer details are dropped.
+ *  rets: this order's returns (mapReturn). Money refunded comes from finance once settled, else from completed returns. */
+function mapOrder(o, fin = null, rets = []) {
   const p = o.payment || {};
   const status = String(o.status || '').toUpperCase();
   const lines = new Map();
   let cancelledValue = 0;
+  const cancelledLines = new Map();
   for (const l of o.line_items || []) {          // TikTok lists one line per unit
     const unit = pence(l.original_price || l.sale_price || 0) - pence(l.seller_discount || 0);
     const gone = String(l.display_status || '').toUpperCase() === 'CANCELLED';
-    if (gone) cancelledValue += unit;
     const k = l.sku_id || l.product_id || l.product_name;
     const x = lines.get(k) || { sku: (l.seller_sku || '').trim() || null, title: `${l.product_name || ''}${l.sku_name && l.sku_name !== 'Default' ? ` · ${l.sku_name}` : ''}`.slice(0, 200), productRef: l.product_id ? String(l.product_id) : null, variantRef: l.sku_id ? String(l.sku_id) : null, qty: 0, qtyOrdered: 0, unitPrice: pence(l.original_price || l.sale_price || 0) };
     x.qtyOrdered += 1; if (!gone && status !== 'CANCELLED') x.qty += 1;
+    if (gone) { cancelledValue += unit; cancelledLines.set(k, (cancelledLines.get(k) || 0) + 1); }
     lines.set(k, x);
   }
+  const keys = [...lines.keys()], list = [...lines.values()];
+  const fulfilled = SENT.has(status) ? true : UNSENT.has(status) ? false : null;
   // What the seller sold for: list price − the seller's own discounts, plus postage before the seller's postage
   // discount. Platform-funded discounts are paid back to the seller, so they are not subtracted.
   const itemsGross = pence(p.original_total_product_price || p.sub_total || 0);
   const discounts = pence(p.seller_discount || 0) + pence(p.shipping_fee_seller_discount || 0);
   const shipping = pence(p.original_shipping_fee || p.shipping_fee || 0);
   const gross = Math.max(0, itemsGross - discounts + shipping);
-  const refunded = Math.min(gross, (fin ? fin.refunded : 0) + cancelledValue);
-  let st = status === 'CANCELLED' ? 'cancelled' : status === 'UNPAID' ? 'pending' : refunded >= gross && gross > 0 ? 'refunded' : refunded > 0 ? 'partially_refunded' : 'paid';
+  const updatedAt = (Number(o.update_time) || Number(o.create_time) || 0) * 1000;
+  const refunds = [];
+  if (cancelledValue > 0 && status !== 'CANCELLED') refunds.push({ id: `tiktok:${o.id}:cancelled-items`, at: updatedAt, amount: cancelledValue, kind: 'refund', lines: [...cancelledLines].map(([k, q]) => ({ i: keys.indexOf(k), qty: q, restocked: true })) });
+  for (const r of rets.filter((x) => x.done && x.amount > 0)) {
+    const counted = new Map();
+    for (const sku of r.skus) { const i = list.findIndex((l) => l.variantRef === sku || l.productRef === sku); if (i >= 0) counted.set(i, (counted.get(i) || 0) + 1); }
+    refunds.push({ id: `tiktok:${r.id}`, at: r.at, amount: r.amount, kind: /RETURN/.test(r.type) ? 'return' : 'refund', lines: counted.size ? [...counted].map(([i, q]) => ({ i, qty: q, restocked: /RETURN/.test(r.type) || fulfilled === false })) : null });
+  }
+  const itemised = refunds.reduce((a, r) => a + r.amount, 0);
+  const refunded = Math.min(gross, Math.max(itemised, (fin ? fin.refunded : 0) + cancelledValue));
+  const st = status === 'CANCELLED' ? 'cancelled' : status === 'UNPAID' ? 'pending' : refunded >= gross && gross > 0 ? 'refunded' : refunded > 0 ? 'partially_refunded' : 'paid';
+  for (const r of refunds) for (const x of r.lines || []) { const l = list[x.i]; if (l && x.qty) l.qty = Math.max(0, l.qty - (r.id.endsWith('cancelled-items') ? 0 : x.qty)); }
+  const open = rets.filter((x) => !x.done).sort((a, b) => b.at - a.at)[0];
   const id = String(o.id);
   return {
     key: `tiktok:${id}`, platform: 'tiktok', id, number: id,
-    createdAt: (Number(o.create_time) || 0) * 1000, updatedAt: (Number(o.update_time) || Number(o.create_time) || 0) * 1000,
-    status: st, currency: p.currency || 'GBP', itemsGross, discounts, shipping, tax: 0,
-    total: st === 'cancelled' ? 0 : gross - refunded, refunded, fees: fin ? fin.fees : 0, feesPending: !fin || !fin.settled,
-    tiktokStatus: status, lines: [...lines.values()],
+    createdAt: (Number(o.create_time) || 0) * 1000, updatedAt,
+    status: st, currency: p.currency || 'GBP', itemsGross, discounts, shipping, tax: 0, gross,
+    total: st === 'cancelled' ? 0 : gross - refunded, refunded, refunds, fulfilled,
+    returnState: open ? open.state : null,
+    fees: fin ? fin.fees : 0, feesPending: !fin || !fin.settled,
+    tiktokStatus: status, lines: list,
     url: `https://seller-uk.tiktok.com/order/detail?order_no=${encodeURIComponent(id)}`,
   };
 }
@@ -149,8 +183,33 @@ class Tiktok {
     }
   }
   /** Orders updated at or after `since` (ms), everything when null; plus older orders whose settlement just arrived. */
+  /** Returns and refunds updated since `since` (all when null), into cache.rets by order id. Needs the app's
+   *  Return & Refund permission; without it this is skipped and retried once a day. */
+  async loadReturns(since, cache) {
+    if (cache.returnsOffAt && this.now() - cache.returnsOffAt < 86400e3) return;
+    let token = '';
+    try {
+      for (let page = 0; page < 200; page++) {
+        const q = { page_size: '50', ...(token ? { page_token: token } : {}) };
+        const d = await this.call('POST', '/return_refund/202309/returns/search', q, since ? { update_time_ge: Math.floor(since / 1000) } : {});
+        for (const raw of (d && d.return_orders) || []) {
+          const r = mapReturn(raw);
+          if (!r.orderId || !r.id) continue;
+          const list = (cache.rets[r.orderId] || []).filter((x) => x.id !== r.id);
+          list.push(r); cache.rets[r.orderId] = list.slice(-20);
+        }
+        token = d && d.next_page_token;
+        if (!token) break;
+      }
+      cache.returnsOffAt = 0;
+    } catch (e) {
+      if (/scope|permission|not authori|access denied/i.test(e.message)) { cache.returnsOffAt = this.now(); return; }
+      throw e;
+    }
+  }
   async orders(since) {
-    const cache = Object.assign({ fin: {}, pend: {} }, this.cacheStore.load());
+    const cache = Object.assign({ fin: {}, pend: {}, rets: {} }, this.cacheStore.load());
+    await this.loadReturns(since, cache);
     const out = new Map();
     let token = '';
     for (let page = 0; page < 500; page++) {
@@ -158,7 +217,7 @@ class Tiktok {
       const d = await this.call('POST', '/order/202309/orders/search', q, since ? { update_time_ge: Math.floor(since / 1000) } : {});
       for (const raw of (d && d.orders) || []) {
         const id = String(raw.id);
-        const o = mapOrder(raw, cache.fin[id]);
+        const o = mapOrder(raw, cache.fin[id], cache.rets[id] || []);
         out.set(id, o);
         if (o.feesPending && o.status !== 'cancelled' && o.status !== 'pending') cache.pend[id] = raw;
       }
@@ -172,7 +231,7 @@ class Tiktok {
       try { f = mapFinance(await this.call('GET', `/finance/202501/orders/${encodeURIComponent(id)}/statement_transactions`, {})); }
       catch (e) { if (/scope|permission|not authori/i.test(e.message)) throw new Error('TikTok Shop has not given the app the Finance permission: add it in Partner Center and authorise again.'); continue; }
       cache.fin[id] = f ? { ...f, checkedAt: this.now() } : { fees: 0, refunded: 0, settled: false, checkedAt: this.now() };
-      if (f) out.set(id, mapOrder(cache.pend[id], f));
+      if (f) out.set(id, mapOrder(cache.pend[id], f, cache.rets[id] || []));
     }
     for (const [id, raw] of Object.entries(cache.pend)) {
       const age = this.now() - (Number(raw.create_time) || 0) * 1000;
@@ -190,4 +249,4 @@ class Tiktok {
   }
 }
 
-module.exports = { Tiktok, sign, mapOrder, mapFinance, serviceIdFrom, TiktokLoginNeeded, APP_KEY_RE, SECRET_RE };
+module.exports = { Tiktok, sign, mapOrder, mapReturn, mapFinance, serviceIdFrom, TiktokLoginNeeded, APP_KEY_RE, SECRET_RE };
