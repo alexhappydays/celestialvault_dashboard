@@ -22,6 +22,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === 'GET') {
       const code = url.searchParams.get('challenge_code');
+      if (code && code.length > 512) return new Response('Bad request', { status: 400 });
       if (!code) return new Response('Celestial Vault eBay endpoint is running.', { status: 200, headers: { 'content-type': 'text/plain' } });
       if (!TOKEN_RE.test(env.VERIFICATION_TOKEN || '') || !env.ENDPOINT) {
         return new Response('Endpoint not configured: set ENDPOINT and VERIFICATION_TOKEN.', { status: 500 });
@@ -30,8 +31,9 @@ export default {
       return new Response(JSON.stringify({ challengeResponse }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (request.method === 'POST') {
-      // Read (and drop) the body so eBay sees a clean acknowledgement. Nothing is stored or forwarded.
-      if (Number(request.headers.get('content-length') || 0) <= 64 * 1024) await request.text().catch(() => '');
+      // Acknowledge without reading the body: nothing is stored or forwarded, so the
+      // request has no side effect and needs no auth. Not reading it also means a large
+      // or chunked body costs nothing.
       return new Response(null, { status: 204 });
     }
     return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, POST' } });
